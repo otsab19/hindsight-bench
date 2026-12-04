@@ -2,7 +2,7 @@
 
 > **Benchmark coding agents on your own repository's history.** Every bug you already fixed becomes a task: the agent gets the code from just before the fix, and is graded by the tests that shipped with the fix.
 
-Status: 0.1 built (2026-12-04): CLI, config, sandbox, grading, runners, reports and compare, with tests in JS, Python and Go. Not published yet. It extracts and generalises a working in-repo prototype: 7 files, ~1,150 lines, 15 tasks from a private multi-brand Next.js app. Nothing is built here yet.
+Status (2026-12-04): built and tested, not published. Everything in milestones 0.1–0.4 is done, and from 0.5 the HTML report and the demo repo (validated in CI). What's left is listed under [section 14](#14-milestones). It extracts and generalises a working in-repo prototype: 7 files, ~1,150 lines, 15 tasks from a private multi-brand Next.js app.
 
 ---
 
@@ -294,6 +294,14 @@ The **demo repo** makes this a showcase. It's a small but real TypeScript projec
 | **0.5: Show**      | HTML report, docs site with a live sample report, GitHub Action, README demo GIF                                                                       | A public demo of report and docs; the Action comments on a sample PR                      |
 | **0.6: Isolation** | Docker sandbox mode, network policy, resource limits                                                                                                   | Docker runs the demo suite with the network off                                           |
 | **1.0**            | Stable config and task schema, aider and gemini-cli adapters, docs complete, semantic versioning                                                       | Two outside repos use it without code changes                                             |
+
+**Where it stands (2026-12-04).** Done: 0.1–0.4 in full; from 0.5 the HTML report; the demo repo from section 13 (`examples/demo/create.mjs`, validated in CI). Still open:
+
+- 0.1's "done when": run the origin repo's 15 tasks through the package and match the prototype (section 15; needs the private repo).
+- 0.5: docs site, GitHub Action, README demo GIF.
+- 0.6: Docker sandbox, network policy, resource limits.
+- 1.0: aider and gemini-cli adapters (the `command` runner covers them meanwhile), schema freeze.
+- Smaller items from sections 9–11: `--concurrency`, `--include-diffs` and secret redaction in check output, a bootstrap interval for the cost change, `task add --draft-prompt`.
 
 ## 15. Moving the origin project onto the package
 

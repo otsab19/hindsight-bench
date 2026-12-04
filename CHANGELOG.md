@@ -13,3 +13,13 @@ First release: the in-repo prototype as a package.
 - Results as JSONL with a run manifest; Markdown reports; `compare` with an exact McNemar test.
 - Presets for tsc, ESLint, Jest, Vitest, node:test, pytest, Ruff, compileall, go build, go vet, go test.
 - Reads the prototype's task format (`preFixSha`, `fixSha`, `hiddenTestFiles`, `designs`).
+- `hindsight task suggest`: past fix commits that change tests and code, smallest first.
+- Prompt checks in `validate` and `task add --prompt`: spoilers, missing contracts, the TODO placeholder.
+- `run --variants <file>`: several variants on the same tasks in one run; reports and `compare` per variant.
+- A paired-bootstrap 95% interval for the pass-rate change; changes are measured on shared tasks only.
+- Config `prices`: cost estimated from tokens for agents that don't report it, marked as estimated.
+- A self-contained HTML report (`run` writes it; `report --html`).
+- Ctrl-C stops the agent and removes its sandbox.
+- Sandboxes keep `export-ignore` paths and files committed despite `.gitignore`, and ignore global git hooks,
+  excludes and line-ending settings. A merge commit can be a task's fix.
+- A demo repository (`node examples/demo/create.mjs <dir>`): six realistic bugs with their fixes and tests.

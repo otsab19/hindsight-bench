@@ -20,7 +20,7 @@ It runs locally, works with JS/TS, Python and Go, and never uploads your code.
    hidden tests copied in ──► your checks: typecheck → lint → hidden tests → regression
                          │
                          ▼
-        JSONL results ──► Markdown report ──► compare runs (flips + significance)
+   JSONL results ──► Markdown + HTML report ──► compare runs (flips + significance)
 ```
 
 > Status: 0.1 (pre-release). The design and roadmap are in [PLAN.md](PLAN.md).
@@ -29,6 +29,7 @@ It runs locally, works with JS/TS, Python and Go, and never uploads your code.
 
 ```bash
 npx hindsight-bench init                         # starter config for JS/TS, Python or Go
+npx hindsight-bench task suggest                 # past fixes that changed tests and code, smallest first
 npx hindsight-bench task add <fix-commit>        # a task from a commit that fixed a bug, with its test
 #   …edit the task's prompt in bench/tasks.json: describe the problem, not the fix
 npx hindsight-bench validate                     # unchanged code must FAIL, the real fix must PASS
@@ -37,16 +38,30 @@ npx hindsight-bench run --runner claude-code --model sonnet --trials 3 \
   --rules AGENTS.v2.md --compare bench/results/<baseline>.jsonl
 ```
 
-`run` prints a line per attempt and writes `bench/results/<run>.jsonl` (one record per attempt) and a Markdown report next to it. `--compare` adds which tasks flipped (fixed / regressed), the pass-rate and cost changes, and an exact McNemar test, so you know whether a difference is real or noise.
+`run` prints a line per attempt and writes `bench/results/<run>.jsonl` (one record per attempt), a Markdown report for PR comments and a self-contained HTML report next to it. `--compare` adds which tasks flipped (fixed / regressed), the pass-rate change with a 95% interval, the cost change, and an exact McNemar test, so you know whether a difference is real or noise.
+
+Ctrl-C stops the agent too, and removes the unfinished attempt's sandbox; finished attempts are already in the JSONL.
+
+### Try it on the demo
+
+The repository ships a script that builds a small project whose history holds six realistic bugs (a cent lost to floating point, an off-by-one page, a debounce that fires every time, events on the wrong day, a missing ownership check, a leaked listener), each fixed with a test:
+
+```bash
+node examples/demo/create.mjs /tmp/hindsight-demo
+cd /tmp/hindsight-demo
+npx hindsight-bench validate                        # 6 ok
+npx hindsight-bench run --runner claude-code        # then open bench/results/<run>.html
+npx hindsight-bench run --variants bench/variants.json --trials 3   # AGENTS.md vs stricter rules
+```
 
 ## How a task is graded
 
-1. **Sandbox.** `git archive <preFix>` into a fresh folder, plus one baseline commit. There is no history, so the agent can't `git log` its way to the answer. Dependencies are cloned in (copy-on-write on APFS and btrfs/XFS) or installed. The variant's rules file goes in if it sets one.
+1. **Sandbox.** The files of `preFix` go into a fresh folder (through a throwaway git index, so nothing marked `export-ignore` is dropped), plus one baseline commit. There is no history, so the agent can't `git log` its way to the answer. Dependencies are cloned in (copy-on-write on APFS and btrfs/XFS) or installed. The variant's rules file goes in if it sets one. The sandbox's git ignores your global hooks, ignore file and line-ending settings, so results don't depend on the machine.
 2. **Agent.** The runner starts the agent in the sandbox with the task's prompt. Time, tokens and cost are recorded.
 3. **Hidden tests.** The fix commit's tests are copied in _after_ the agent finishes, overwriting anything it did to them. Edits to them are reported (`onTamper: 'fail'` fails the attempt). Files in `protect` (test config, scripts) are put back as they were.
 4. **Checks.** Your pipeline runs in order; the first failure decides the failure mode (`compile`, `lint`, `hidden_test_fail`, `regression`, or your own). The agent's own errors are `runner_timeout`, `runner_error` and `no_changes`.
 
-Before trusting a task, `validate` proves it is fair: with nothing changed it must fail, and with the real fix (the `gold` runner) it must pass. `--repeat 3` catches flaky tests.
+Before trusting a task, `validate` proves it is fair: with nothing changed it must fail, and with the real fix (the `gold` runner) it must pass. `--repeat 3` catches flaky tests. It also checks the prompt: a warning when it names something only the fix adds (a spoiler), or when the hidden tests use something only the fix adds that the prompt doesn't name (an impossible task).
 
 ## Configuration
 
@@ -75,8 +90,12 @@ export default defineConfig({
     // Any agent with a CLI: {promptFile}, {prompt} and {model} are filled in.
     aider: { command: 'aider --yes --message-file {promptFile}' },
   },
+  // USD per million tokens by --model, for agents that report tokens but not cost (Codex).
+  prices: { 'gpt-5-codex': { input: 1.25, output: 10, cacheRead: 0.125 } },
 });
 ```
+
+Prices are yours to keep current; costs estimated from them are marked _estimated_ in reports.
 
 A check is a shell command with placeholders, expanded to shell-quoted paths: `{hiddenTests}`, `{regressionTests}`, `{changedFiles}`, their folders `{hiddenTestDirs}`, `{regressionTestDirs}`, `{changedDirs}`, and `{taskId}`. A check whose path placeholder has nothing to list is skipped (nothing to lint, no regression tests).
 
@@ -108,14 +127,37 @@ Test presets take `{ tests: 'regression' }`, `args`, `matrix` and `timeoutSec`. 
 }
 ```
 
-**Writing a good prompt.** Describe the problem the way a teammate would report it, and name the public API involved. Never describe the fix. If the hidden tests import something the fix added, the prompt must name that contract, or the task is impossible rather than hard.
+**Writing a good prompt.** Describe the problem the way a teammate would report it, and name the public API involved. Never describe the fix. If the hidden tests import something the fix added, the prompt must name that contract, or the task is impossible rather than hard. `validate` and `task add --prompt` warn about both.
+
+`task suggest` lists main-line commits that look like fixes (`fix`, `bug`, `closes #12`…) and change both test files and code, smallest first: small, focused fixes make the fairest tasks. `--since 6.months`, `--limit`, and `--any-message` for commits whose message doesn't say "fix".
+
+## Comparing variants
+
+A variant is what differs between runs: agent, model, rules file, extra arguments. Compare two separate runs with `--compare` or `compare a.jsonl b.jsonl`, or run several variants together so they share the same tasks, order and conditions:
+
+```json
+[
+  { "name": "baseline", "runner": "claude-code", "model": "sonnet" },
+  { "name": "rules v2", "runner": "claude-code", "model": "sonnet", "rules": "AGENTS.v2.md" },
+  { "name": "codex", "runner": "codex" }
+]
+```
+
+```bash
+npx hindsight-bench run --variants bench/variants.json --trials 3
+npx hindsight-bench compare bench/results/<run>.jsonl   # each variant against the first
+```
+
+The first variant is the baseline. Rules paths are relative to the variants file. For completion in your editor, map the file to `node_modules/hindsight-bench/schema/variants.schema.json` in its JSON schema settings.
+
+**Reading a comparison.** _Significant_ is an exact McNemar test on the tasks that flipped (solved in one variant, not the other). The interval on the pass-rate change is a paired bootstrap over tasks. They answer slightly different questions and can disagree near the line; with few tasks, add tasks rather than trials.
 
 ## Runners
 
 | Runner        | Agent                                    | Usage recorded                                     |
 | ------------- | ---------------------------------------- | -------------------------------------------------- |
 | `claude-code` | `claude -p --output-format json`         | tokens, cache, cost                                |
-| `codex`       | `codex exec --json --full-auto`          | tokens                                             |
+| `codex`       | `codex exec --json --full-auto`          | tokens (cost from `prices`)                        |
 | `<your name>` | any command from `runners` in the config | optional (`usage: 'claude-json' \| 'codex-jsonl'`) |
 | `gold`        | applies the real fix                     | —                                                  |
 | `noop`        | changes nothing                          | —                                                  |
@@ -126,16 +168,20 @@ Agents run with full permissions inside the sandbox. Run on a machine (or contai
 
 ```text
 init                      starter config, tasks file and .gitignore rule
+task suggest              past fixes that would make good tasks (--since, --limit, --any-message)
 task add <fix-commit>     a task from a fix commit (--tests, --id, --title, --category, --prompt)
-validate                  noop must fail, gold must pass (--repeat n, --mark-flaky)
+validate                  noop must fail, gold must pass; prompt warnings (--repeat n, --mark-flaky)
 run --runner <name>       --model --rules --trials --tasks --limit --timeout-sec --max-budget-usd
                           --arg (extra agent args) --compare <base.jsonl> --min-pass-rate (CI) --keep-sandboxes
-compare <base> <next>     flips, deltas, significance (--fail-on-regression)
-report <run.jsonl>        Markdown report (--compare, --out)
+run --variants <file>     several variants on the same tasks, in one run
+compare <base> <next>     flips, deltas, significance (--fail-on-regression); or one variants run
+report <run.jsonl>        Markdown report, or --html (--compare, --out)
 sandbox <task-id>         make a task's sandbox and keep it, to try it by hand
 ```
 
-There's also a library API: `runBench`, `validateTasks`, `gradeSandbox`, `compare`, `summarize`, `presets` and `defineConfig`.
+Exit codes: 0 success; 1 a broken task, a pass rate under `--min-pass-rate`, or a significant regression with `--fail-on-regression`; 2 a usage or config error; 130 interrupted.
+
+There's also a library API: `runBench`, `validateTasks`, `gradeSandbox`, `compare`, `summarize`, `runReport`, `htmlReport`, `suggestTasks`, `lintTask`, `loadVariants`, `presets` and `defineConfig`.
 
 ## How this differs from SWE-bench
 
@@ -149,7 +195,7 @@ npm run check      # typecheck, lint, tests
 npm run build
 ```
 
-The end-to-end tests build real git repositories with a bug and its fix in JS, Python (needs `pytest`; set `HINDSIGHT_TEST_PYTHON` to pick the interpreter) and Go, then validate and grade them.
+The end-to-end tests build real git repositories with a bug and its fix in JS, Python (needs `pytest`; set `HINDSIGHT_TEST_PYTHON` to pick the interpreter) and Go, then validate and grade them. Contributors and coding agents: see [AGENTS.md](AGENTS.md).
 
 ## License
 
