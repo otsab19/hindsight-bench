@@ -1,0 +1,58 @@
+{
+  "name": "hindsight-bench",
+  "version": "0.1.0",
+  "description": "Benchmark coding agents on your own repository's history: replay real past fixes, grade with the tests that shipped with them.",
+  "keywords": [
+    "benchmark",
+    "coding-agents",
+    "llm",
+    "evaluation",
+    "claude-code",
+    "codex",
+    "agents-md",
+    "swe-bench"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "bin": {
+    "hindsight": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./schema/tasks.json": "./schema/tasks.schema.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "schema",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm run lint && npm test"
+  },
+  "dependencies": {
+    "jiti": "2.7.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "26.6.11",
+    "tsup": "9.0.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

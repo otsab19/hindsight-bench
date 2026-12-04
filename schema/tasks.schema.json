@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "default": 1,
+      "type": "number",
+      "const": 1
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[\\w.-]+$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "category": {
+            "default": "uncategorized",
+            "type": "string"
+          },
+          "preFix": {
+            "type": "string",
+            "minLength": 4,
+            "description": "The commit the agent starts from (usually the fix commit's parent)."
+          },
+          "fix": {
+            "type": "string",
+            "minLength": 4,
+            "description": "The real fix: its tests grade the agent, its other files are the gold answer."
+          },
+          "hiddenTests": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Test files from the fix commit, copied in after the agent finishes."
+          },
+          "regressionTests": {
+            "default": [],
+            "description": "Existing tests that must keep passing.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "matrix": {
+            "description": "Values for the matrix of checks that have one (e.g. { \"DESIGN\": [\"a\"] }).",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the agent is told: the problem and the public contract, never the fix."
+          },
+          "timeoutSec": {
+            "description": "The agent's time limit for this task.",
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "tags": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "flaky": {
+            "default": false,
+            "description": "Set by `hindsight validate --mark-flaky`; flaky tasks are skipped by `run`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "preFix",
+          "fix",
+          "hiddenTests",
+          "prompt"
+        ]
+      }
+    }
+  },
+  "required": [
+    "tasks"
+  ],
+  "title": "hindsight-bench tasks file"
+}

@@ -1,0 +1,184 @@
+import type { TrialRecord } from '../results/store.js';
+import { mcnemarExact, median, passAtK, wilsonInterval } from '../stats/index.js';
+
+export interface TaskOutcome {
+  taskId: string;
+  title: string;
+  category: string;
+  trials: number;
+  passes: number;
+  /** Solved in at least half of its trials. */
+  solved: boolean;
+  failureModes: string[];
+  costUsd: number | null;
+  medianDurationMs: number | null;
+}
+
+export interface RunSummary {
+  trials: number;
+  passed: number;
+  passRate: number;
+  interval: { low: number; high: number };
+  tasks: TaskOutcome[];
+  tasksSolved: number;
+  /** pass@k over tasks, when every task had k or more trials. */
+  passAtK: { k: number; value: number } | null;
+  byFailureMode: Record<string, number>;
+  byCategory: Record<string, { trials: number; passed: number }>;
+  costUsd: number | null;
+  costPerSolvedTaskUsd: number | null;
+  tokens: { input: number; output: number; cacheRead: number } | null;
+  medianDurationMs: number | null;
+  tampered: number;
+}
+
+export function summarize(records: TrialRecord[]): RunSummary {
+  const byTask = new Map<string, TrialRecord[]>();
+  for (const record of records) {
+    const list = byTask.get(record.taskId) ?? [];
+    list.push(record);
+    byTask.set(record.taskId, list);
+  }
+
+  const tasks: TaskOutcome[] = [...byTask.values()].map((trials) => {
+    const first = trials[0] as TrialRecord;
+    const passes = trials.filter((trial) => trial.passed).length;
+    const costs = trials
+      .map((trial) => trial.usage.costUsd)
+      .filter((cost): cost is number => typeof cost === 'number');
+    return {
+      taskId: first.taskId,
+      title: first.title,
+      category: first.category,
+      trials: trials.length,
+      passes,
+      solved: passes * 2 >= trials.length && passes > 0,
+      failureModes: [
+        ...new Set(trials.filter((trial) => !trial.passed).map((trial) => trial.failureMode)),
+      ],
+      costUsd: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost, 0) : null,
+      medianDurationMs: median(trials.map((trial) => trial.durationMs)),
+    };
+  });
+
+  const passed = records.filter((record) => record.passed).length;
+  const byFailureMode: Record<string, number> = {};
+  const byCategory: Record<string, { trials: number; passed: number }> = {};
+  let cost = 0;
+  let hasCost = false;
+  let input = 0;
+  let output = 0;
+  let cacheRead = 0;
+  let hasTokens = false;
+  for (const record of records) {
+    byFailureMode[record.failureMode] = (byFailureMode[record.failureMode] ?? 0) + 1;
+    const category = byCategory[record.category] ?? { trials: 0, passed: 0 };
+    byCategory[record.category] = category;
+    category.trials += 1;
+    if (record.passed) category.passed += 1;
+    if (typeof record.usage.costUsd === 'number') {
+      hasCost = true;
+      cost += record.usage.costUsd;
+    }
+    if (typeof record.usage.inputTokens === 'number') {
+      hasTokens = true;
+      input += record.usage.inputTokens;
+      output += record.usage.outputTokens ?? 0;
+      cacheRead += record.usage.cacheReadTokens ?? 0;
+    }
+  }
+
+  const minTrials = tasks.length > 0 ? Math.min(...tasks.map((task) => task.trials)) : 0;
+  const tasksSolved = tasks.filter((task) => task.solved).length;
+  return {
+    trials: records.length,
+    passed,
+    passRate: records.length > 0 ? passed / records.length : 0,
+    interval: wilsonInterval(passed, records.length),
+    tasks,
+    tasksSolved,
+    passAtK:
+      minTrials > 1
+        ? {
+            k: minTrials,
+            value:
+              tasks.reduce((sum, task) => sum + passAtK(task.trials, task.passes, minTrials), 0) /
+              tasks.length,
+          }
+        : null,
+    byFailureMode,
+    byCategory,
+    costUsd: hasCost ? cost : null,
+    costPerSolvedTaskUsd: hasCost && passed > 0 ? cost / passed : null,
+    tokens: hasTokens ? { input, output, cacheRead } : null,
+    medianDurationMs: median(records.map((record) => record.durationMs)),
+    tampered: records.filter((record) => record.tamperedTests.length > 0).length,
+  };
+}
+
+export interface Comparison {
+  base: RunSummary;
+  next: RunSummary;
+  /** Solved now, not before. */
+  fixed: string[];
+  /** Solved before, not now. */
+  regressed: string[];
+  /** Tasks in both runs. */
+  shared: number;
+  passRateDelta: number;
+  pValue: number;
+  significant: boolean;
+  costPerSolvedRatio: number | null;
+  verdict: string;
+}
+
+export function compare(
+  baseRecords: TrialRecord[],
+  nextRecords: TrialRecord[],
+  alpha = 0.05,
+): Comparison {
+  const base = summarize(baseRecords);
+  const next = summarize(nextRecords);
+  const before = new Map(base.tasks.map((task) => [task.taskId, task.solved]));
+  const fixed: string[] = [];
+  const regressed: string[] = [];
+  let shared = 0;
+  for (const task of next.tasks) {
+    const was = before.get(task.taskId);
+    if (was === undefined) continue;
+    shared += 1;
+    if (task.solved && !was) fixed.push(task.taskId);
+    if (!task.solved && was) regressed.push(task.taskId);
+  }
+  const pValue = mcnemarExact(fixed.length, regressed.length);
+  const passRateDelta = next.passRate - base.passRate;
+  const costPerSolvedRatio =
+    base.costPerSolvedTaskUsd && next.costPerSolvedTaskUsd
+      ? next.costPerSolvedTaskUsd / base.costPerSolvedTaskUsd
+      : null;
+  const significant = pValue < alpha && fixed.length !== regressed.length;
+  const points = `${passRateDelta >= 0 ? '+' : ''}${Math.round(passRateDelta * 100)} pts pass rate`;
+  const costText = costPerSolvedRatio
+    ? `, ${costPerSolvedRatio.toFixed(2)}× cost per solved task`
+    : '';
+  const flips = `${fixed.length} fixed, ${regressed.length} regressed`;
+  let verdict: string;
+  if (shared === 0) verdict = 'The runs share no tasks: nothing to compare.';
+  else if (significant) {
+    verdict = `${passRateDelta >= 0 ? 'Better' : 'Worse'}: ${points}${costText} (${flips}; p = ${pValue.toFixed(3)}).`;
+  } else {
+    verdict = `No significant difference: ${points}${costText} (${flips}; p = ${pValue.toFixed(2)}). Run more tasks or trials to tell.`;
+  }
+  return {
+    base,
+    next,
+    fixed,
+    regressed,
+    shared,
+    passRateDelta,
+    pValue,
+    significant,
+    costPerSolvedRatio,
+    verdict,
+  };
+}

@@ -1,0 +1,26 @@
+export { ConfigError, findConfig, loadConfig, type ResolvedConfig } from './config/load.js';
+export { presets } from './config/presets.js';
+export {
+  type Check,
+  type CheckInput,
+  type Config,
+  type ConfigInput,
+  ConfigSchema,
+  DEFAULT_TEST_FILES,
+  defineConfig,
+} from './config/schema.js';
+export { type CheckResult, type Grade, gradeSandbox } from './grade/index.js';
+export { buildPrompt, DEFAULT_PROMPT_TEMPLATE } from './prompt.js';
+export { compareSection, runReport } from './report/markdown.js';
+export { type Comparison, compare, type RunSummary, summarize } from './report/summary.js';
+export { type RunManifest, readRecords, type TrialRecord } from './results/store.js';
+export { type RunOptions, type RunOutput, runBench, type Variant } from './run.js';
+export { BUILT_IN_RUNNERS, getRunner } from './runners/index.js';
+export type { Runner, RunnerContext, RunnerResult, Usage } from './runners/types.js';
+export { createSandbox, type Sandbox, SetupError } from './sandbox/index.js';
+export { mcnemarExact, passAtK, wilsonInterval } from './stats/index.js';
+export { addTask, draftTask } from './tasks/add.js';
+export { loadTasks, selectTasks, TasksError } from './tasks/load.js';
+export { type Task, type TaskInput, TaskSchema, TasksFileSchema } from './tasks/schema.js';
+export { type TaskValidation, validateTasks } from './validate.js';
+export { VERSION } from './version.js';
