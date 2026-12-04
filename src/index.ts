@@ -11,6 +11,7 @@ export {
 } from './config/schema.js';
 export { type CheckResult, type Grade, gradeSandbox } from './grade/index.js';
 export { buildPrompt, DEFAULT_PROMPT_TEMPLATE } from './prompt.js';
+export { htmlReport } from './report/html.js';
 export { compareSection, runReport } from './report/markdown.js';
 export {
   type Comparison,

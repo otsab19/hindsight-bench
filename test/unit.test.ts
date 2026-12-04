@@ -6,6 +6,7 @@ import {
   expandCommand,
   matrixCombinations,
 } from '../src/grade/placeholders.js';
+import { htmlReport } from '../src/report/html.js';
 import { compare, summarize } from '../src/report/summary.js';
 import type { TrialRecord } from '../src/results/store.js';
 import { estimateCost, parseClaudeJson, parseCodexJsonl } from '../src/runners/usage.js';
@@ -314,5 +315,33 @@ describe('summaries and comparisons', () => {
     expect(result.verdict).toMatch(
       /^Better: \+100 pts pass rate \(95% CI \+100\.\.\+100\) on 9 shared tasks/,
     );
+  });
+});
+
+describe('HTML report', () => {
+  it('escapes everything that comes from a run', () => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    const html = htmlReport('Run <b>x</b>', [
+      record('task-1', false, {
+        summary: hostile,
+        checks: [
+          {
+            name: 'tests',
+            failureMode: 'hidden_test_fail',
+            passed: false,
+            durationMs: 1,
+            timedOut: false,
+            exitCode: 1,
+            command: 'npx vitest',
+            output: `</pre><script>alert(2)</script>`,
+          },
+        ],
+      }),
+    ]);
+    expect(html).not.toContain('<img');
+    expect(html).not.toContain('<script>alert');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).toContain('<title>Run &lt;b&gt;x&lt;/b&gt;</title>');
+    expect(html).toContain('Median agent time');
   });
 });

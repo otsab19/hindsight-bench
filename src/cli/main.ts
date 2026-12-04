@@ -3,6 +3,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { ConfigError, loadConfig } from '../config/load.js';
 import { initProject } from '../init.js';
+import { htmlReport } from '../report/html.js';
 import { compareSection, pct, runReport, seconds, usd } from '../report/markdown.js';
 import { compare, splitByVariant, summarize } from '../report/summary.js';
 import { readRecords, type TrialRecord } from '../results/store.js';
@@ -38,7 +39,7 @@ Commands
   run --runner <name>       Run an agent on the tasks and grade it
   compare <base> <next>     Compare two runs (.jsonl): flips, significance, cost
                             (or one variants run: each variant against the first)
-  report <run>              Markdown report of a run (.jsonl)
+  report <run>              Markdown (or --html) report of a run (.jsonl)
   sandbox <task-id>         Make a task's sandbox and keep it, to try a task by hand
 
 Common options
@@ -72,6 +73,11 @@ task suggest
   --since <date>            Only commits since then ("6.months", "2026-01-01")
   --limit <n>               How many to list (default 20)
   --any-message             Also commits whose message doesn't sound like a fix
+
+report <run>
+  --html                    A self-contained HTML page instead of Markdown
+  --compare <base.jsonl>    Add a comparison with an earlier run
+  --out <file>              Write to a file (.html implies --html)
 
 compare <base> <next>
   --fail-on-regression      Exit 1 when the next run is significantly worse
@@ -352,7 +358,9 @@ async function cmdRun(args: string[]) {
     ? compare(readRecords(values.compare), output.records)
     : undefined;
   const reportPath = output.jsonlPath.replace(/\.jsonl$/, '.md');
+  const htmlPath = output.jsonlPath.replace(/\.jsonl$/, '.html');
   fs.writeFileSync(reportPath, runReport(`Run ${output.runId}`, output.records, comparison));
+  fs.writeFileSync(htmlPath, htmlReport(`Run ${output.runId}`, output.records, comparison));
   console.log('');
   const byVariant = splitByVariant(output.records);
   const [baseline] = byVariant.values();
@@ -369,7 +377,7 @@ async function cmdRun(args: string[]) {
   }
   if (comparison) console.log(comparison.verdict);
   console.log(
-    `${dim('results')} ${path.relative(process.cwd(), output.jsonlPath)}\n${dim('report ')} ${path.relative(process.cwd(), reportPath)}`,
+    `${dim('results')} ${path.relative(process.cwd(), output.jsonlPath)}\n${dim('report ')} ${path.relative(process.cwd(), reportPath)}, ${path.relative(process.cwd(), htmlPath)}`,
   );
   if (belowMinimum) process.exitCode = 1;
 }
@@ -410,20 +418,24 @@ async function cmdReport(args: string[]) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { compare: { type: 'string' }, out: { type: 'string' } },
+    options: { compare: { type: 'string' }, out: { type: 'string' }, html: { type: 'boolean' } },
   });
   const runPath = positionals[0];
   if (!runPath)
     throw new UsageError(
-      'Usage: hindsight report <run.jsonl> [--compare base.jsonl] [--out file.md]',
+      'Usage: hindsight report <run.jsonl> [--html] [--compare base.jsonl] [--out file]',
     );
   const records = readRecords(runPath);
   const comparison = values.compare ? compare(readRecords(values.compare), records) : undefined;
-  const markdown = runReport(`Run ${path.basename(runPath, '.jsonl')}`, records, comparison);
+  const title = `Run ${path.basename(runPath, '.jsonl')}`;
+  const html = values.html || values.out?.endsWith('.html');
+  const text = html
+    ? htmlReport(title, records, comparison)
+    : runReport(title, records, comparison);
   if (values.out) {
-    fs.writeFileSync(values.out, markdown);
+    fs.writeFileSync(values.out, text);
     console.log(`${green('wrote')} ${values.out}`);
-  } else process.stdout.write(markdown);
+  } else process.stdout.write(text);
 }
 
 async function cmdSandbox(args: string[]) {

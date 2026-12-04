@@ -97,6 +97,12 @@ describe('variants', () => {
     expect(report).toContain('| lowercase-slugs | 0/2 | 2/2 |');
     expect(output.join('\n')).toMatch(/fixer: .*100\.0%/);
 
+    const html = fs.readFileSync(path.join(repo.dir, 'bench/results/both.html'), 'utf8');
+    expect(html).toMatch(/^<!DOCTYPE html>/);
+    expect(html).toContain('Pass rate by variant');
+    expect(html).toContain('fixer vs nothing');
+    expect(html).not.toMatch(/<(link|img)\b|src=|https?:\/\//); // self-contained: nothing to fetch
+
     output = [];
     await main(['compare', path.join(repo.dir, 'bench/results/both.jsonl')]);
     expect(output.join('\n')).toMatch(/fixer vs nothing/);
