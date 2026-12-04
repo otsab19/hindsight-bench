@@ -37,3 +37,10 @@ jobs:
       - run: npm run build
       - name: CLI smoke test
         run: node dist/cli.js --help
+      - name: Demo repository validates with the built CLI
+        run: |
+          node examples/demo/create.mjs "$RUNNER_TEMP/demo"
+          cd "$RUNNER_TEMP/demo"
+          node "$GITHUB_WORKSPACE/dist/cli.js" validate --repeat 2
+          node "$GITHUB_WORKSPACE/dist/cli.js" run --runner gold --min-pass-rate 1
+          test -s bench/results/*.html

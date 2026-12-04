@@ -198,8 +198,10 @@ async function cmdTaskSuggest(args: string[]) {
     exclude: existing,
   });
   if (suggestions.length === 0) {
+    const used =
+      existing.length > 0 ? ` (the ${existing.length} your tasks already use are left out)` : '';
     console.log(
-      'No commits found that change both tests and code. Try --any-message, an older --since, or check testFiles in the config.',
+      `No commits found that change both tests and code${used}. Try --any-message, an older --since, or check testFiles in the config.`,
     );
     return;
   }
