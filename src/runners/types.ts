@@ -2,6 +2,7 @@ import type { ResolvedConfig } from '../config/load.js';
 import type { Task } from '../tasks/schema.js';
 
 export interface Usage {
+  /** Input tokens not read from the cache. */
   inputTokens: number | null;
   outputTokens: number | null;
   cacheReadTokens: number | null;

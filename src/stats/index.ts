@@ -51,3 +51,41 @@ export function passAtK(n: number, c: number, k: number): number {
   for (let i = n - c + 1; i <= n; i += 1) product *= 1 - k / i;
   return 1 - product;
 }
+
+/** A small seeded random generator (mulberry32): the same data always gives the same interval. */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Paired bootstrap interval for the mean change `next - base` over items (tasks): resample the
+ * items with replacement and take the percentiles of the mean change. Seeded, so reports are
+ * reproducible.
+ */
+export function bootstrapMeanDiff(
+  pairs: Array<{ base: number; next: number }>,
+  { iterations = 4_000, confidence = 0.95, seed = 1 } = {},
+): { low: number; high: number } | null {
+  if (pairs.length < 2) return null;
+  const random = seededRandom(seed);
+  const diffs = pairs.map((pair) => pair.next - pair.base);
+  const means: number[] = [];
+  for (let i = 0; i < iterations; i += 1) {
+    let sum = 0;
+    for (let j = 0; j < diffs.length; j += 1)
+      sum += diffs[Math.floor(random() * diffs.length)] as number;
+    means.push(sum / diffs.length);
+  }
+  means.sort((a, b) => a - b);
+  const tail = (1 - confidence) / 2;
+  const at = (q: number) =>
+    means[Math.min(means.length - 1, Math.max(0, Math.floor(q * means.length)))] as number;
+  return { low: at(tail), high: at(1 - tail) };
+}

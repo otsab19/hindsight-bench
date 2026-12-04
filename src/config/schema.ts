@@ -77,6 +77,21 @@ export const ConfigSchema = z.object({
     .prefault({}),
   /** An agent that edits a hidden test: reported either way; `fail` also fails the task. */
   onTamper: z.enum(['warn', 'fail']).default('warn'),
+  /**
+   * USD per million tokens by model (the `--model` value, or "default"), to estimate the cost of
+   * agents that report tokens but not cost (Codex). Estimates are marked as such in reports.
+   */
+  prices: z
+    .record(
+      z.string(),
+      z.object({
+        input: z.number().nonnegative(),
+        output: z.number().nonnegative(),
+        cacheRead: z.number().nonnegative().optional(),
+        cacheWrite: z.number().nonnegative().optional(),
+      }),
+    )
+    .default({}),
   /** Your own agents: `hindsight run --runner <name>`. */
   runners: z
     .record(

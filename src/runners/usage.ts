@@ -62,13 +62,35 @@ export function parseCodexJsonl(stdout: string): Usage {
       // not an event
     }
   }
+  // Codex counts cached tokens inside input_tokens; Claude Code doesn't. Record the uncached input,
+  // as Claude Code does, so the two compare and a price estimate doesn't charge cache reads twice.
   return seen
     ? {
-        inputTokens: input,
+        inputTokens: Math.max(0, input - cached),
         outputTokens: output,
         cacheReadTokens: cached,
         cacheWriteTokens: null,
         costUsd: null,
       }
     : NO_USAGE;
+}
+
+/** USD per million tokens, for estimating cost when an agent reports tokens but not cost. */
+export interface Price {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
+/** Cost from token counts and a price, or null without token counts. */
+export function estimateCost(usage: Usage, price: Price): number | null {
+  if (usage.inputTokens === null && usage.outputTokens === null) return null;
+  const perToken = (perMillion: number | undefined) => (perMillion ?? 0) / 1_000_000;
+  return (
+    (usage.inputTokens ?? 0) * perToken(price.input) +
+    (usage.outputTokens ?? 0) * perToken(price.output) +
+    (usage.cacheReadTokens ?? 0) * perToken(price.cacheRead ?? price.input) +
+    (usage.cacheWriteTokens ?? 0) * perToken(price.cacheWrite ?? price.input)
+  );
 }

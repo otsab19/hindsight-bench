@@ -25,7 +25,8 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./schema/tasks.json": "./schema/tasks.schema.json"
+    "./schema/tasks.json": "./schema/tasks.schema.json",
+    "./schema/variants.json": "./schema/variants.schema.json"
   },
   "types": "./dist/index.d.ts",
   "files": [

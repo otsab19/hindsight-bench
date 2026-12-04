@@ -12,7 +12,8 @@ import {
   writeManifest,
 } from './results/store.js';
 import { getRunner } from './runners/index.js';
-import { NO_USAGE, type RunnerResult } from './runners/types.js';
+import { NO_USAGE, type RunnerResult, type Usage } from './runners/types.js';
+import { estimateCost } from './runners/usage.js';
 import { commitFiles, headCommit } from './sandbox/git.js';
 import { createSandbox, type Sandbox, SetupError } from './sandbox/index.js';
 import type { Task } from './tasks/schema.js';
@@ -58,8 +59,12 @@ export interface RunOutput {
   records: TrialRecord[];
 }
 
+/** A variant's name in results: its own, or "runner (model) + rules file". */
 export function variantName(variant: Variant): string {
-  return variant.name ?? `${variant.runner}${variant.model ? ` (${variant.model})` : ''}`;
+  if (variant.name) return variant.name;
+  const model = variant.model ? ` (${variant.model})` : '';
+  const rules = variant.rules ? ` + ${path.basename(variant.rules)}` : '';
+  return `${variant.runner}${model}${rules}`;
 }
 
 function hashFile(file: string | null | undefined): string | null {
@@ -95,6 +100,19 @@ function scopeOf(config: ResolvedConfig, task: Task, changedFiles: string[]): Tr
   };
 }
 
+/** The agent's usage, with a cost estimated from the config's prices when it reported none. */
+function withCost(
+  config: ResolvedConfig,
+  result: RunnerResult,
+): { usage: Usage; estimated: boolean } {
+  const price = config.prices[result.model];
+  if (result.usage.costUsd !== null || !price) return { usage: result.usage, estimated: false };
+  const costUsd = estimateCost(result.usage, price);
+  return costUsd === null
+    ? { usage: result.usage, estimated: false }
+    : { usage: { ...result.usage, costUsd }, estimated: true };
+}
+
 /** Run every task × variant × trial, writing each result as it lands (a crash loses nothing). */
 export async function runBench(options: RunOptions): Promise<RunOutput> {
   const { config, tasks, variants } = options;
@@ -106,6 +124,9 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
   if (fs.existsSync(jsonlPath))
     throw new Error(`${jsonlPath} already exists: pick another --run-id.`);
 
+  const names = variants.map(variantName);
+  const repeated = names.find((name, index) => names.indexOf(name) !== index);
+  if (repeated) throw new Error(`Two variants are both called "${repeated}": give them names.`);
   const runners = variants.map((variant) => getRunner(variant.runner, config));
   const detected = await Promise.all(runners.map((runner) => runner.detect()));
   detected.forEach((found, index) => {
@@ -181,6 +202,7 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
             transcriptPath = path.join(transcriptsDir, `${task.id}.${slug(name)}.${trial}.txt`);
             fs.writeFileSync(transcriptPath, runnerResult.transcript);
           }
+          const cost = withCost(config, runnerResult);
           const gradeStartedAt = Date.now();
           const grade = await gradeSandbox({
             config,
@@ -198,7 +220,8 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
             summary: grade.summary,
             durationMs: runnerResult.durationMs,
             gradeDurationMs: Date.now() - gradeStartedAt,
-            usage: runnerResult.usage,
+            usage: cost.usage,
+            ...(cost.estimated ? { costEstimated: true } : {}),
             changedFiles: grade.changedFiles,
             diff: grade.diff,
             tamperedTests: grade.tamperedTests,

@@ -21,6 +21,8 @@ export interface TrialRecord {
   durationMs: number;
   gradeDurationMs: number;
   usage: Usage;
+  /** usage.costUsd was estimated from tokens and the config's `prices`, not reported by the agent. */
+  costEstimated?: boolean;
   changedFiles: string[];
   diff: { added: number; removed: number };
   tamperedTests: string[];

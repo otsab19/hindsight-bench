@@ -1,5 +1,11 @@
 import type { TrialRecord } from '../results/store.js';
-import { mcnemarExact, median, passAtK, wilsonInterval } from '../stats/index.js';
+import {
+  bootstrapMeanDiff,
+  mcnemarExact,
+  median,
+  passAtK,
+  wilsonInterval,
+} from '../stats/index.js';
 
 export interface TaskOutcome {
   taskId: string;
@@ -26,6 +32,8 @@ export interface RunSummary {
   byFailureMode: Record<string, number>;
   byCategory: Record<string, { trials: number; passed: number }>;
   costUsd: number | null;
+  /** Some of the cost was estimated from tokens (config `prices`). */
+  costEstimated: boolean;
   costPerSolvedTaskUsd: number | null;
   tokens: { input: number; output: number; cacheRead: number } | null;
   medianDurationMs: number | null;
@@ -109,6 +117,7 @@ export function summarize(records: TrialRecord[]): RunSummary {
     byFailureMode,
     byCategory,
     costUsd: hasCost ? cost : null,
+    costEstimated: records.some((record) => record.costEstimated === true),
     costPerSolvedTaskUsd: hasCost && passed > 0 ? cost / passed : null,
     tokens: hasTokens ? { input, output, cacheRead } : null,
     medianDurationMs: median(records.map((record) => record.durationMs)),
@@ -127,6 +136,8 @@ export interface Comparison {
   shared: number;
   /** Pass-rate change on the shared tasks only (tasks in one run only would skew it). */
   passRateDelta: number;
+  /** 95% paired-bootstrap interval for `passRateDelta` (over tasks); null under 2 shared tasks. */
+  passRateDeltaInterval: { low: number; high: number } | null;
   pValue: number;
   /** The flips lean one way more than chance explains (exact McNemar, `alpha`). */
   significant: boolean;
@@ -160,6 +171,15 @@ export function compare(
   const sharedNext = summarize(nextRecords.filter((record) => sharedIds.has(record.taskId)));
   const pValue = mcnemarExact(fixed.length, regressed.length);
   const passRateDelta = sharedNext.passRate - sharedBase.passRate;
+  const baseRates = new Map(
+    sharedBase.tasks.map((task) => [task.taskId, task.passes / task.trials]),
+  );
+  const passRateDeltaInterval = bootstrapMeanDiff(
+    sharedNext.tasks.map((task) => ({
+      base: baseRates.get(task.taskId) ?? 0,
+      next: task.passes / task.trials,
+    })),
+  );
   const costPerSolvedRatio =
     sharedBase.costPerSolvedTaskUsd && sharedNext.costPerSolvedTaskUsd
       ? sharedNext.costPerSolvedTaskUsd / sharedBase.costPerSolvedTaskUsd
@@ -167,7 +187,12 @@ export function compare(
   const direction =
     fixed.length > regressed.length ? 'better' : fixed.length < regressed.length ? 'worse' : 'same';
   const significant = pValue < alpha && direction !== 'same';
-  const points = `${passRateDelta >= 0 ? '+' : ''}${Math.round(passRateDelta * 100)} pts pass rate`;
+  const signed = (value: number) => `${value >= 0 ? '+' : ''}${Math.round(value * 100)}`;
+  const points = `${signed(passRateDelta)} pts pass rate${
+    passRateDeltaInterval
+      ? ` (95% CI ${signed(passRateDeltaInterval.low)}..${signed(passRateDeltaInterval.high)})`
+      : ''
+  }`;
   const costText = costPerSolvedRatio
     ? `, ${costPerSolvedRatio.toFixed(2)}× cost per solved task`
     : '';
@@ -188,10 +213,22 @@ export function compare(
     regressed,
     shared,
     passRateDelta,
+    passRateDeltaInterval,
     pValue,
     significant,
     direction,
     costPerSolvedRatio,
     verdict,
   };
+}
+
+/** A run's records by variant, in the order the variants first appear. */
+export function splitByVariant(records: TrialRecord[]): Map<string, TrialRecord[]> {
+  const byVariant = new Map<string, TrialRecord[]>();
+  for (const record of records) {
+    const list = byVariant.get(record.variant) ?? [];
+    list.push(record);
+    byVariant.set(record.variant, list);
+  }
+  return byVariant;
 }

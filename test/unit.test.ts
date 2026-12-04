@@ -8,8 +8,8 @@ import {
 } from '../src/grade/placeholders.js';
 import { compare, summarize } from '../src/report/summary.js';
 import type { TrialRecord } from '../src/results/store.js';
-import { parseClaudeJson, parseCodexJsonl } from '../src/runners/usage.js';
-import { mcnemarExact, passAtK, wilsonInterval } from '../src/stats/index.js';
+import { estimateCost, parseClaudeJson, parseCodexJsonl } from '../src/runners/usage.js';
+import { bootstrapMeanDiff, mcnemarExact, passAtK, wilsonInterval } from '../src/stats/index.js';
 import { fromLegacyTask, TaskSchema } from '../src/tasks/schema.js';
 import { shellQuote } from '../src/util/exec.js';
 import { globToRegExp, matchesAny } from '../src/util/glob.js';
@@ -158,6 +158,20 @@ describe('statistics', () => {
     expect(mcnemarExact(0, 0)).toBe(1);
   });
 
+  it('paired bootstrap interval: reproducible, and around the observed change', () => {
+    const pairs = [
+      ...Array.from({ length: 12 }, () => ({ base: 0, next: 1 })),
+      ...Array.from({ length: 8 }, () => ({ base: 0, next: 0 })),
+    ];
+    const interval = bootstrapMeanDiff(pairs);
+    expect(interval).toEqual(bootstrapMeanDiff(pairs));
+    expect(interval?.low).toBeGreaterThan(0.3);
+    expect(interval?.high).toBeLessThan(0.85);
+    expect(interval?.low).toBeLessThan(0.6);
+    expect(interval?.high).toBeGreaterThan(0.6);
+    expect(bootstrapMeanDiff([{ base: 0, next: 1 }])).toBeNull();
+  });
+
   it('pass@k', () => {
     expect(passAtK(3, 0, 1)).toBe(0);
     expect(passAtK(3, 3, 1)).toBe(1);
@@ -188,6 +202,20 @@ describe('agent usage', () => {
     expect(parseClaudeJson('not json').usage.costUsd).toBeNull();
   });
 
+  it('estimates cost from tokens and a price per million tokens', () => {
+    const usage = {
+      inputTokens: 1_000_000,
+      outputTokens: 100_000,
+      cacheReadTokens: 2_000_000,
+      cacheWriteTokens: null,
+      costUsd: null,
+    };
+    expect(estimateCost(usage, { input: 3, output: 15, cacheRead: 0.3 })).toBeCloseTo(5.1);
+    expect(
+      estimateCost({ ...usage, inputTokens: null, outputTokens: null }, { input: 1, output: 1 }),
+    ).toBeNull();
+  });
+
   it('sums Codex JSON lines', () => {
     const lines = [
       JSON.stringify({
@@ -197,8 +225,9 @@ describe('agent usage', () => {
       'noise',
       JSON.stringify({ msg: { usage: { input_tokens: 4, output_tokens: 2 } } }),
     ].join('\n');
+    // Codex counts cached tokens inside input_tokens: the uncached input is recorded.
     expect(parseCodexJsonl(lines)).toMatchObject({
-      inputTokens: 7,
+      inputTokens: 5,
       outputTokens: 3,
       cacheReadTokens: 2,
     });
@@ -282,6 +311,8 @@ describe('summaries and comparisons', () => {
     expect(result.shared).toBe(9);
     expect(result.passRateDelta).toBe(1);
     expect(result.direction).toBe('better');
-    expect(result.verdict).toMatch(/^Better: \+100 pts pass rate on 9 shared tasks/);
+    expect(result.verdict).toMatch(
+      /^Better: \+100 pts pass rate \(95% CI \+100\.\.\+100\) on 9 shared tasks/,
+    );
   });
 });

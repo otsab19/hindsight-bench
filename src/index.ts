@@ -12,17 +12,25 @@ export {
 export { type CheckResult, type Grade, gradeSandbox } from './grade/index.js';
 export { buildPrompt, DEFAULT_PROMPT_TEMPLATE } from './prompt.js';
 export { compareSection, runReport } from './report/markdown.js';
-export { type Comparison, compare, type RunSummary, summarize } from './report/summary.js';
+export {
+  type Comparison,
+  compare,
+  type RunSummary,
+  splitByVariant,
+  summarize,
+} from './report/summary.js';
 export { type RunManifest, readRecords, type TrialRecord } from './results/store.js';
-export { type RunOptions, type RunOutput, runBench, type Variant } from './run.js';
+export { type RunOptions, type RunOutput, runBench, type Variant, variantName } from './run.js';
 export { BUILT_IN_RUNNERS, getRunner } from './runners/index.js';
 export type { Runner, RunnerContext, RunnerResult, Usage } from './runners/types.js';
+export { estimateCost, type Price } from './runners/usage.js';
 export { createSandbox, type Sandbox, SetupError } from './sandbox/index.js';
-export { mcnemarExact, passAtK, wilsonInterval } from './stats/index.js';
+export { bootstrapMeanDiff, mcnemarExact, passAtK, wilsonInterval } from './stats/index.js';
 export { addTask, draftTask } from './tasks/add.js';
 export { lintTask, type TaskWarning } from './tasks/lint.js';
 export { loadTasks, selectTasks, TasksError } from './tasks/load.js';
 export { type Task, type TaskInput, TaskSchema, TasksFileSchema } from './tasks/schema.js';
 export { type Suggestion, suggestTasks } from './tasks/suggest.js';
 export { type TaskValidation, validateTasks } from './validate.js';
+export { loadVariants, VariantSchema, VariantsError } from './variants.js';
 export { VERSION } from './version.js';

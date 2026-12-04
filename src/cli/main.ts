@@ -4,9 +4,9 @@ import { parseArgs } from 'node:util';
 import { ConfigError, loadConfig } from '../config/load.js';
 import { initProject } from '../init.js';
 import { compareSection, pct, runReport, seconds, usd } from '../report/markdown.js';
-import { compare, summarize } from '../report/summary.js';
+import { compare, splitByVariant, summarize } from '../report/summary.js';
 import { readRecords, type TrialRecord } from '../results/store.js';
-import { runBench, type Variant } from '../run.js';
+import { runBench, type Variant, variantName } from '../run.js';
 import { createSandbox, removeLiveSandboxes, SetupError } from '../sandbox/index.js';
 import { addTask, draftTask } from '../tasks/add.js';
 import { lintTask } from '../tasks/lint.js';
@@ -15,6 +15,7 @@ import { TaskSchema } from '../tasks/schema.js';
 import { suggestTasks } from '../tasks/suggest.js';
 import { killRunningProcesses } from '../util/exec.js';
 import { validateTasks } from '../validate.js';
+import { loadVariants, VariantsError } from '../variants.js';
 import { VERSION } from '../version.js';
 
 const tty = process.stdout.isTTY;
@@ -36,6 +37,7 @@ Commands
   validate                  Check tasks are fair: unchanged code fails, the real fix passes
   run --runner <name>       Run an agent on the tasks and grade it
   compare <base> <next>     Compare two runs (.jsonl): flips, significance, cost
+                            (or one variants run: each variant against the first)
   report <run>              Markdown report of a run (.jsonl)
   sandbox <task-id>         Make a task's sandbox and keep it, to try a task by hand
 
@@ -48,6 +50,7 @@ run
   --runner <name>           claude-code | codex | gold | noop | a runner from your config
   --model <model>           Passed to the agent CLI
   --rules <file>            Put this rules file (AGENTS.md…) in every sandbox
+  --variants <file>         Several variants (JSON list) on the same tasks, in one run
   --trials <n>              Attempts per task (default 1); 3+ gives pass@k
   --timeout-sec <n>         Agent time limit per attempt (default 600)
   --max-budget-usd <n>      Per-attempt budget (claude-code)
@@ -273,6 +276,7 @@ async function cmdRun(args: string[]) {
       runner: { type: 'string' },
       model: { type: 'string' },
       rules: { type: 'string' },
+      variants: { type: 'string' },
       trials: { type: 'string' },
       tasks: { type: 'string' },
       limit: { type: 'string' },
@@ -286,8 +290,12 @@ async function cmdRun(args: string[]) {
       'include-flaky': { type: 'boolean' },
     },
   });
-  if (!values.runner)
-    throw new UsageError('Which agent? --runner claude-code | codex | gold | noop | <your runner>');
+  if (values.variants && (values.runner || values.model || values.rules))
+    throw new UsageError('Use --variants or --runner/--model/--rules, not both.');
+  if (!values.runner && !values.variants)
+    throw new UsageError(
+      'Which agent? --runner claude-code | codex | gold | noop | <your runner>, or --variants <file>',
+    );
   // Options first: a typo shouldn't wait for the config and tasks to load.
   const ids = list(values.tasks);
   const limit = positiveInteger(values.limit, 'limit');
@@ -295,6 +303,21 @@ async function cmdRun(args: string[]) {
   const timeoutSec = number(values['timeout-sec'], 'timeout-sec') ?? 600;
   const maxBudgetUsd = number(values['max-budget-usd'], 'max-budget-usd');
   const minPassRate = number(values['min-pass-rate'], 'min-pass-rate');
+  const variants: Variant[] = values.variants
+    ? loadVariants(values.variants)
+    : [
+        {
+          runner: values.runner as string,
+          ...(values.model ? { model: values.model } : {}),
+          rules: values.rules ? path.resolve(values.rules) : null,
+          extraArgs: values.arg ?? [],
+          ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {}),
+        },
+      ];
+  if (values.compare && variants.length > 1)
+    throw new UsageError(
+      '--compare takes a one-variant run; a variants run compares with its first.',
+    );
   const config = await loadConfig(values.config ? { configPath: values.config } : {});
   const tasks = selectTasks(loadTasks(config.tasksPath), {
     ...(ids ? { ids } : {}),
@@ -302,46 +325,53 @@ async function cmdRun(args: string[]) {
     includeFlaky: values['include-flaky'] ?? false,
   });
   if (tasks.length === 0) throw new UsageError('No tasks to run.');
-  const variant: Variant = {
-    runner: values.runner,
-    ...(values.model ? { model: values.model } : {}),
-    rules: values.rules ? path.resolve(values.rules) : null,
-    extraArgs: values.arg ?? [],
-    ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {}),
-  };
   console.log(
-    `Running ${tasks.length} task(s) × ${trials} trial(s) with ${bold(values.runner)}${values.model ? ` (${values.model})` : ''}.\n`,
+    `Running ${tasks.length} task(s) × ${trials} trial(s) with ${variants.map((variant) => bold(variantName(variant))).join(', ')}.\n`,
   );
   const output = await runBench({
     config,
     tasks,
-    variants: [variant],
+    variants,
     trials,
     timeoutSec,
     ...(values['run-id'] ? { runId: values['run-id'] } : {}),
     keepSandboxes: values['keep-sandboxes'] ?? false,
-    onStart: ({ task, trial, done, total }) =>
+    onStart: ({ task, variant, trial, done, total }) =>
       tty &&
       process.stdout.write(
-        dim(`[${done + 1}/${total}] ${task.id}${trial > 1 ? ` #${trial}` : ''}…\r`),
+        dim(
+          `[${done + 1}/${total}] ${task.id}${trial > 1 ? ` #${trial}` : ''}${variants.length > 1 ? ` · ${variant}` : ''}…\r`,
+        ),
       ),
     onTrial: (record, position) =>
-      console.log(`${tty ? '\u001b[2K' : ''}${line(record, position)}`),
+      console.log(
+        `${tty ? '\u001b[2K' : ''}${line(record, position)}${variants.length > 1 ? dim(` · ${record.variant}`) : ''}`,
+      ),
   });
   const comparison = values.compare
     ? compare(readRecords(values.compare), output.records)
     : undefined;
   const reportPath = output.jsonlPath.replace(/\.jsonl$/, '.md');
   fs.writeFileSync(reportPath, runReport(`Run ${output.runId}`, output.records, comparison));
-  const summary = summarize(output.records);
-  console.log(
-    `\n${bold(pct(summary.passRate))} passed (${summary.passed}/${summary.trials}; 95% CI ${pct(summary.interval.low)}–${pct(summary.interval.high)}), ${usd(summary.costUsd)} total.`,
-  );
+  console.log('');
+  const byVariant = splitByVariant(output.records);
+  const [baseline] = byVariant.values();
+  let belowMinimum = false;
+  for (const [name, records] of byVariant) {
+    const summary = summarize(records);
+    const who = byVariant.size > 1 ? `${name}: ` : '';
+    console.log(
+      `${who}${bold(pct(summary.passRate))} passed (${summary.passed}/${summary.trials}; 95% CI ${pct(summary.interval.low)}–${pct(summary.interval.high)}), ${usd(summary.costUsd)}${summary.costEstimated ? ' (estimated)' : ''} total.`,
+    );
+    if (byVariant.size > 1 && records !== baseline)
+      console.log(`  ${compare(baseline as TrialRecord[], records).verdict}`);
+    if (minPassRate !== undefined && summary.passRate < minPassRate) belowMinimum = true;
+  }
   if (comparison) console.log(comparison.verdict);
   console.log(
     `${dim('results')} ${path.relative(process.cwd(), output.jsonlPath)}\n${dim('report ')} ${path.relative(process.cwd(), reportPath)}`,
   );
-  if (minPassRate !== undefined && summary.passRate < minPassRate) process.exitCode = 1;
+  if (belowMinimum) process.exitCode = 1;
 }
 
 async function cmdCompare(args: string[]) {
@@ -351,12 +381,29 @@ async function cmdCompare(args: string[]) {
     options: { 'fail-on-regression': { type: 'boolean' } },
   });
   const [basePath, nextPath] = positionals;
-  if (!basePath || !nextPath)
-    throw new UsageError('Usage: hindsight compare <base.jsonl> <next.jsonl>');
-  const comparison = compare(readRecords(basePath), readRecords(nextPath));
-  console.log(compareSection(comparison).join('\n'));
-  if (values['fail-on-regression'] && comparison.significant && comparison.direction === 'worse')
-    process.exitCode = 1;
+  if (!basePath)
+    throw new UsageError(
+      'Usage: hindsight compare <base.jsonl> <next.jsonl>, or compare <variants-run.jsonl>',
+    );
+  const pairs: Array<[string, TrialRecord[], TrialRecord[]]> = [];
+  if (nextPath) {
+    pairs.push(['', readRecords(basePath), readRecords(nextPath)]);
+  } else {
+    // One run with several variants: each against the first.
+    const byVariant = splitByVariant(readRecords(basePath));
+    if (byVariant.size < 2)
+      throw new UsageError(`${basePath} has one variant: give a second run to compare it with.`);
+    const [first, ...rest] = [...byVariant.entries()];
+    const [baseName, base] = first as [string, TrialRecord[]];
+    for (const [name, records] of rest) pairs.push([`${name} vs ${baseName}`, base, records]);
+  }
+  for (const [title, base, next] of pairs) {
+    const comparison = compare(base, next);
+    if (title) console.log(`\n${bold(title)}`);
+    console.log(compareSection(comparison).join('\n'));
+    if (values['fail-on-regression'] && comparison.significant && comparison.direction === 'worse')
+      process.exitCode = 1;
+  }
 }
 
 async function cmdReport(args: string[]) {
@@ -448,7 +495,7 @@ export async function main(argv: string[]): Promise<void> {
   try {
     await handler(args);
   } catch (error) {
-    const known = [UsageError, ConfigError, TasksError, SetupError].some(
+    const known = [UsageError, ConfigError, TasksError, SetupError, VariantsError].some(
       (type) => error instanceof type,
     );
     const code = (error as { code?: string }).code;
