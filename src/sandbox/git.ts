@@ -1,4 +1,7 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 function git(cwd: string, args: string[]): string {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -26,34 +29,34 @@ export function headCommit(repoDir: string): string | null {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-/** Stream `git archive <ref>` into `targetDir` (no history comes along). */
-export function exportCommit(repoDir: string, ref: string, targetDir: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const archive = spawn('git', ['archive', '--format=tar', ref], { cwd: repoDir });
-    const untar = spawn('tar', ['-xf', '-', '-C', targetDir]);
-    let archiveError = '';
-    let untarError = '';
-    archive.stderr.on('data', (chunk: Buffer) => {
-      archiveError += chunk.toString();
-    });
-    untar.stderr.on('data', (chunk: Buffer) => {
-      untarError += chunk.toString();
-    });
-    archive.stdout.pipe(untar.stdin);
-    let archiveCode: number | null = null;
-    archive.on('close', (code) => {
-      archiveCode = code;
-    });
-    archive.on('error', reject);
-    untar.on('error', reject);
-    untar.on('close', (code) => {
-      if (archiveCode !== 0 && archiveCode !== null) {
-        reject(new Error(`git archive ${ref} failed: ${archiveError.trim()}`));
-      } else if (code !== 0) {
-        reject(new Error(`tar failed: ${untarError.trim()}`));
-      } else resolve();
-    });
-  });
+/**
+ * Write the files of `ref` into `targetDir`, with no history. A throwaway index is used (the
+ * repository's own index and working tree are left alone), and unlike `git archive` nothing marked
+ * `export-ignore` in .gitattributes is dropped: test folders often are.
+ */
+export function exportCommit(repoDir: string, ref: string, targetDir: string): void {
+  const indexDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hindsight-index-'));
+  const options = {
+    cwd: repoDir,
+    encoding: 'utf8' as const,
+    env: { ...process.env, GIT_INDEX_FILE: path.join(indexDir, 'index') },
+  };
+  try {
+    // Files as they are stored: a global core.autocrlf mustn't rewrite line endings on the way.
+    const read = spawnSync('git', ['read-tree', ref], options);
+    if (read.status !== 0) throw new Error(`Can't read ${ref}: ${read.stderr.trim()}`);
+    const prefix = `${path.resolve(targetDir)}${path.sep}`;
+    const checkout = spawnSync(
+      'git',
+      ['-c', 'core.autocrlf=false', 'checkout-index', '--all', '--force', `--prefix=${prefix}`],
+      { ...options, maxBuffer: 64 * 1024 * 1024 },
+    );
+    if (checkout.status !== 0) {
+      throw new Error(`Can't write ${ref} to ${targetDir}: ${checkout.stderr.trim()}`);
+    }
+  } finally {
+    fs.rmSync(indexDir, { recursive: true, force: true });
+  }
 }
 
 /** A file's contents at a commit, or null when it doesn't exist there. */
@@ -71,9 +74,21 @@ export interface CommitFile {
   path: string;
 }
 
-/** The files a commit changed compared with its first parent. */
+/**
+ * The files a commit changed compared with its first parent. A merge commit counts too: it brings
+ * in everything its branch changed (`git diff-tree <merge>` alone would list nothing).
+ */
 export function commitFiles(repoDir: string, ref: string): CommitFile[] {
-  const out = git(repoDir, ['diff-tree', '--no-commit-id', '-r', '--name-status', '-z', '-M', ref]);
+  const out = git(repoDir, [
+    '-c',
+    'diff.relative=false',
+    'diff',
+    '--name-status',
+    '-z',
+    '-M',
+    `${ref}^`,
+    ref,
+  ]);
   const parts = out.split('\0').filter(Boolean);
   const files: CommitFile[] = [];
   for (let i = 0; i < parts.length; ) {
@@ -93,13 +108,29 @@ export function commitFiles(repoDir: string, ref: string): CommitFile[] {
   return files;
 }
 
+/**
+ * Settings that make a sandbox's git behave the same on every machine: the user's global hooks,
+ * global ignore file, line-ending conversion and fsmonitor daemon stay out of it.
+ */
+const SANDBOX_GIT_CONFIG: Array<[string, string]> = [
+  ['user.email', 'bench@hindsight.invalid'],
+  ['user.name', 'hindsight-bench'],
+  ['commit.gpgsign', 'false'],
+  ['core.hooksPath', '/dev/null'],
+  ['core.excludesFile', '/dev/null'],
+  ['core.autocrlf', 'false'],
+  ['core.safecrlf', 'false'],
+  ['core.fsmonitor', 'false'],
+];
+
+/** A fresh repository in `dir` whose one commit holds everything there now. */
 export function initBaseline(dir: string, message: string): void {
-  git(dir, ['init', '-q', '-b', 'main']);
-  git(dir, ['config', 'user.email', 'bench@hindsight.invalid']);
-  git(dir, ['config', 'user.name', 'hindsight-bench']);
-  git(dir, ['config', 'commit.gpgsign', 'false']);
-  git(dir, ['add', '-A']);
-  git(dir, ['commit', '-q', '--allow-empty', '-m', message]);
+  // No template: a global init.templateDir can't bring hooks in.
+  git(dir, ['init', '-q', '-b', 'main', '--template=']);
+  for (const [key, value] of SANDBOX_GIT_CONFIG) git(dir, ['config', key, value]);
+  // Forced: every file here was tracked at the commit, even ones its .gitignore matches.
+  git(dir, ['add', '-A', '--force']);
+  git(dir, ['commit', '-q', '--no-verify', '--allow-empty', '-m', message]);
 }
 
 /** Files added, changed or deleted since the baseline commit (untracked included). */

@@ -269,4 +269,19 @@ describe('summaries and comparisons', () => {
     expect(same.significant).toBe(false);
     expect(same.verdict).toMatch(/^No significant difference/);
   });
+
+  it('measures the change on shared tasks only, and leans the way the tasks flipped', () => {
+    const shared = ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9'];
+    // The baseline also ran 30 easy tasks, the new run 30 hard ones: neither belongs in the delta.
+    const easy = Array.from({ length: 30 }, (_, i) => record(`easy${i}`, true));
+    const hard = Array.from({ length: 30 }, (_, i) => record(`hard${i}`, false));
+    const result = compare(
+      [...shared.map((id) => record(id, false)), ...easy],
+      [...shared.map((id) => record(id, true)), ...hard],
+    );
+    expect(result.shared).toBe(9);
+    expect(result.passRateDelta).toBe(1);
+    expect(result.direction).toBe('better');
+    expect(result.verdict).toMatch(/^Better: \+100 pts pass rate on 9 shared tasks/);
+  });
 });

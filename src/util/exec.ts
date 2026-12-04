@@ -21,6 +21,19 @@ export interface ExecOptions {
 
 const DEFAULT_MAX_OUTPUT = 200_000;
 
+/** How to kill each command still running, so an interrupted run leaves no agent behind. */
+const running = new Set<() => void>();
+
+/**
+ * Kill every command this process started that is still running. Commands run in their own
+ * process group (so a timeout can kill all an agent started), which also means Ctrl-C doesn't
+ * reach them: the CLI calls this on SIGINT and SIGTERM.
+ */
+export function killRunningProcesses(): void {
+  for (const kill of running) kill();
+  running.clear();
+}
+
 /** Keep the start and the end of long output: errors are usually in one of them. */
 export function clip(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -60,6 +73,8 @@ function run(
       }
     };
 
+    running.add(killTree);
+
     const timer =
       timeoutMs && timeoutMs > 0
         ? setTimeout(() => {
@@ -80,6 +95,7 @@ function run(
     const finish = (exitCode: number | null, spawnError?: string) => {
       if (settled) return;
       settled = true;
+      running.delete(killTree);
       if (timer) clearTimeout(timer);
       resolve({
         exitCode,

@@ -14,7 +14,7 @@ import {
 import { getRunner } from './runners/index.js';
 import { NO_USAGE, type RunnerResult } from './runners/types.js';
 import { commitFiles, headCommit } from './sandbox/git.js';
-import { createSandbox, SetupError } from './sandbox/index.js';
+import { createSandbox, type Sandbox, SetupError } from './sandbox/index.js';
 import type { Task } from './tasks/schema.js';
 import { matchesAny } from './util/glob.js';
 import { VERSION } from './version.js';
@@ -161,10 +161,9 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
           startedAt,
         };
         let record: TrialRecord;
-        let sandboxDir: string | null = null;
+        let sandbox: Sandbox | null = null;
         try {
-          const sandbox = await createSandbox({ config, task, rulesPath: variant.rules ?? null });
-          sandboxDir = sandbox.dir;
+          sandbox = await createSandbox({ config, task, rulesPath: variant.rules ?? null });
           const timeoutMs = (task.timeoutSec ?? options.timeoutSec ?? 600) * 1000;
           const runnerResult: RunnerResult = await runner.run({
             config,
@@ -231,10 +230,10 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
             checks: [],
           };
         } finally {
-          if (sandboxDir && !options.keepSandboxes)
-            fs.rmSync(sandboxDir, { recursive: true, force: true });
+          if (options.keepSandboxes) sandbox?.keep();
+          else sandbox?.remove();
         }
-        if (options.keepSandboxes && sandboxDir) record.summary += ` [sandbox: ${sandboxDir}]`;
+        if (options.keepSandboxes && sandbox) record.summary += ` [sandbox: ${sandbox.dir}]`;
         appendRecord(jsonlPath, record);
         records.push(record);
         done += 1;

@@ -7,9 +7,10 @@ import { compareSection, pct, runReport, seconds, usd } from '../report/markdown
 import { compare, summarize } from '../report/summary.js';
 import { readRecords, type TrialRecord } from '../results/store.js';
 import { runBench, type Variant } from '../run.js';
-import { createSandbox, SetupError } from '../sandbox/index.js';
+import { createSandbox, removeLiveSandboxes, SetupError } from '../sandbox/index.js';
 import { addTask, draftTask } from '../tasks/add.js';
 import { loadTasks, saveTasks, selectTasks, TasksError } from '../tasks/load.js';
+import { killRunningProcesses } from '../util/exec.js';
 import { validateTasks } from '../validate.js';
 import { VERSION } from '../version.js';
 
@@ -75,6 +76,14 @@ const number = (value: string | undefined, name: string) => {
   if (value === undefined) return undefined;
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) throw new UsageError(`--${name} must be a number.`);
+  return parsed;
+};
+
+/** A whole number of at least 1 (`--trials`, `--limit`, `--repeat`). */
+const positiveInteger = (value: string | undefined, name: string) => {
+  const parsed = number(value, name);
+  if (parsed !== undefined && (!Number.isInteger(parsed) || parsed < 1))
+    throw new UsageError(`--${name} must be a whole number of 1 or more.`);
   return parsed;
 };
 
@@ -154,13 +163,13 @@ async function cmdValidate(args: string[]) {
   const config = await loadConfig(values.config ? { configPath: values.config } : {});
   const all = loadTasks(config.tasksPath);
   const ids = list(values.tasks);
-  const limit = number(values.limit, 'limit');
+  const limit = positiveInteger(values.limit, 'limit');
   const tasks = selectTasks(all, {
     ...(ids ? { ids } : {}),
     ...(limit ? { limit } : {}),
     includeFlaky: true,
   });
-  const repeat = number(values.repeat, 'repeat') ?? 1;
+  const repeat = positiveInteger(values.repeat, 'repeat') ?? 1;
   console.log(
     `Validating ${tasks.length} task(s): with nothing changed each must ${red('FAIL')}, with the real fix ${green('PASS')}.\n`,
   );
@@ -223,16 +232,20 @@ async function cmdRun(args: string[]) {
   });
   if (!values.runner)
     throw new UsageError('Which agent? --runner claude-code | codex | gold | noop | <your runner>');
-  const config = await loadConfig(values.config ? { configPath: values.config } : {});
+  // Options first: a typo shouldn't wait for the config and tasks to load.
   const ids = list(values.tasks);
-  const limit = number(values.limit, 'limit');
+  const limit = positiveInteger(values.limit, 'limit');
+  const trials = positiveInteger(values.trials, 'trials') ?? 1;
+  const timeoutSec = number(values['timeout-sec'], 'timeout-sec') ?? 600;
+  const maxBudgetUsd = number(values['max-budget-usd'], 'max-budget-usd');
+  const minPassRate = number(values['min-pass-rate'], 'min-pass-rate');
+  const config = await loadConfig(values.config ? { configPath: values.config } : {});
   const tasks = selectTasks(loadTasks(config.tasksPath), {
     ...(ids ? { ids } : {}),
     ...(limit ? { limit } : {}),
     includeFlaky: values['include-flaky'] ?? false,
   });
   if (tasks.length === 0) throw new UsageError('No tasks to run.');
-  const maxBudgetUsd = number(values['max-budget-usd'], 'max-budget-usd');
   const variant: Variant = {
     runner: values.runner,
     ...(values.model ? { model: values.model } : {}),
@@ -240,8 +253,6 @@ async function cmdRun(args: string[]) {
     extraArgs: values.arg ?? [],
     ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {}),
   };
-  const timeoutSec = number(values['timeout-sec'], 'timeout-sec') ?? 600;
-  const trials = number(values.trials, 'trials') ?? 1;
   console.log(
     `Running ${tasks.length} task(s) × ${trials} trial(s) with ${bold(values.runner)}${values.model ? ` (${values.model})` : ''}.\n`,
   );
@@ -274,7 +285,6 @@ async function cmdRun(args: string[]) {
   console.log(
     `${dim('results')} ${path.relative(process.cwd(), output.jsonlPath)}\n${dim('report ')} ${path.relative(process.cwd(), reportPath)}`,
   );
-  const minPassRate = number(values['min-pass-rate'], 'min-pass-rate');
   if (minPassRate !== undefined && summary.passRate < minPassRate) process.exitCode = 1;
 }
 
@@ -289,7 +299,7 @@ async function cmdCompare(args: string[]) {
     throw new UsageError('Usage: hindsight compare <base.jsonl> <next.jsonl>');
   const comparison = compare(readRecords(basePath), readRecords(nextPath));
   console.log(compareSection(comparison).join('\n'));
-  if (values['fail-on-regression'] && comparison.significant && comparison.passRateDelta < 0)
+  if (values['fail-on-regression'] && comparison.significant && comparison.direction === 'worse')
     process.exitCode = 1;
 }
 
@@ -329,7 +339,27 @@ async function cmdSandbox(args: string[]) {
     task,
     rulesPath: values.rules ? path.resolve(values.rules) : null,
   });
+  sandbox.keep();
   console.log(sandbox.dir);
+}
+
+/**
+ * Ctrl-C (or a CI cancel) stops the agent too: commands run in their own process group, so the
+ * signal wouldn't reach them, and an agent with full permissions would keep working unwatched.
+ * Results already written stay; the unfinished attempt's sandbox is removed.
+ */
+export function installSignalHandlers(): void {
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ] as const) {
+    process.once(signal, () => {
+      killRunningProcesses();
+      removeLiveSandboxes();
+      console.error(red(`\nStopped (${signal}): the agent was killed and its sandbox removed.`));
+      process.exit(code);
+    });
+  }
 }
 
 const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {

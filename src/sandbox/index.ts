@@ -13,7 +13,19 @@ export class SetupError extends Error {
 
 export interface Sandbox {
   dir: string;
+  /** Delete the sandbox. */
   remove(): void;
+  /** Keep the sandbox on disk, even if the run is interrupted. */
+  keep(): void;
+}
+
+/** Sandboxes this process made that are neither removed nor kept: deleted on Ctrl-C. */
+const live = new Set<string>();
+
+/** Delete every sandbox still in use (the CLI calls this when interrupted). */
+export function removeLiveSandboxes(): void {
+  for (const dir of live) fs.rmSync(dir, { recursive: true, force: true });
+  live.clear();
 }
 
 export function sandboxRoot(config: ResolvedConfig): string {
@@ -66,13 +78,20 @@ export async function createSandbox({
   const root = sandboxRoot(config);
   fs.mkdirSync(root, { recursive: true });
   const dir = fs.mkdtempSync(path.join(root, `${task.id}-`));
+  live.add(dir);
   const sandbox: Sandbox = {
     dir,
-    remove: () => fs.rmSync(dir, { recursive: true, force: true }),
+    remove: () => {
+      live.delete(dir);
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+    keep: () => {
+      live.delete(dir);
+    },
   };
 
   try {
-    await exportCommit(config.repoDir, task.preFix, dir);
+    exportCommit(config.repoDir, task.preFix, dir);
     if (rulesPath) fs.copyFileSync(rulesPath, path.join(dir, config.sandbox.rulesFile));
     initBaseline(dir, `baseline (${task.id})`);
 
@@ -112,7 +131,9 @@ export async function createSandbox({
 
     // Whatever preparing changed (a lockfile an install rewrote) is part of the starting point.
     spawnSync('git', ['add', '-A'], { cwd: dir });
-    spawnSync('git', ['commit', '-q', '--amend', '--no-edit', '--allow-empty'], { cwd: dir });
+    spawnSync('git', ['commit', '-q', '--amend', '--no-edit', '--no-verify', '--allow-empty'], {
+      cwd: dir,
+    });
     return sandbox;
   } catch (error) {
     sandbox.remove();

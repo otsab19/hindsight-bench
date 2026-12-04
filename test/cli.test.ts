@@ -168,6 +168,11 @@ describe('the hindsight command', () => {
     expect(errors.join('\n')).toMatch(/No tasks file|Unknown runner/);
 
     process.exitCode = undefined;
+    await main(['run', '--config', configPath, '--runner', 'gold', '--trials', '2.5']);
+    expect(errors.join('\n')).toMatch(/--trials must be a whole number/);
+    expect(process.exitCode).toBe(2);
+
+    process.exitCode = undefined;
     await main(['frobnicate']);
     expect(errors.join('\n')).toMatch(/Unknown command "frobnicate"/);
     expect(process.exitCode).toBe(2);

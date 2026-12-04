@@ -125,9 +125,14 @@ export interface Comparison {
   regressed: string[];
   /** Tasks in both runs. */
   shared: number;
+  /** Pass-rate change on the shared tasks only (tasks in one run only would skew it). */
   passRateDelta: number;
   pValue: number;
+  /** The flips lean one way more than chance explains (exact McNemar, `alpha`). */
   significant: boolean;
+  /** Which way the flips lean: `better` when more tasks were fixed than regressed. */
+  direction: 'better' | 'worse' | 'same';
+  /** Cost per solved attempt, next ÷ base, on the shared tasks. */
   costPerSolvedRatio: number | null;
   verdict: string;
 }
@@ -142,32 +147,39 @@ export function compare(
   const before = new Map(base.tasks.map((task) => [task.taskId, task.solved]));
   const fixed: string[] = [];
   const regressed: string[] = [];
-  let shared = 0;
+  const sharedIds = new Set<string>();
   for (const task of next.tasks) {
     const was = before.get(task.taskId);
     if (was === undefined) continue;
-    shared += 1;
+    sharedIds.add(task.taskId);
     if (task.solved && !was) fixed.push(task.taskId);
     if (!task.solved && was) regressed.push(task.taskId);
   }
+  const shared = sharedIds.size;
+  const sharedBase = summarize(baseRecords.filter((record) => sharedIds.has(record.taskId)));
+  const sharedNext = summarize(nextRecords.filter((record) => sharedIds.has(record.taskId)));
   const pValue = mcnemarExact(fixed.length, regressed.length);
-  const passRateDelta = next.passRate - base.passRate;
+  const passRateDelta = sharedNext.passRate - sharedBase.passRate;
   const costPerSolvedRatio =
-    base.costPerSolvedTaskUsd && next.costPerSolvedTaskUsd
-      ? next.costPerSolvedTaskUsd / base.costPerSolvedTaskUsd
+    sharedBase.costPerSolvedTaskUsd && sharedNext.costPerSolvedTaskUsd
+      ? sharedNext.costPerSolvedTaskUsd / sharedBase.costPerSolvedTaskUsd
       : null;
-  const significant = pValue < alpha && fixed.length !== regressed.length;
+  const direction =
+    fixed.length > regressed.length ? 'better' : fixed.length < regressed.length ? 'worse' : 'same';
+  const significant = pValue < alpha && direction !== 'same';
   const points = `${passRateDelta >= 0 ? '+' : ''}${Math.round(passRateDelta * 100)} pts pass rate`;
   const costText = costPerSolvedRatio
     ? `, ${costPerSolvedRatio.toFixed(2)}× cost per solved task`
     : '';
   const flips = `${fixed.length} fixed, ${regressed.length} regressed`;
+  const onShared =
+    shared < base.tasks.length || shared < next.tasks.length ? ` on ${shared} shared tasks` : '';
   let verdict: string;
   if (shared === 0) verdict = 'The runs share no tasks: nothing to compare.';
   else if (significant) {
-    verdict = `${passRateDelta >= 0 ? 'Better' : 'Worse'}: ${points}${costText} (${flips}; p = ${pValue.toFixed(3)}).`;
+    verdict = `${direction === 'better' ? 'Better' : 'Worse'}: ${points}${onShared}${costText} (${flips}; p = ${pValue.toFixed(3)}).`;
   } else {
-    verdict = `No significant difference: ${points}${costText} (${flips}; p = ${pValue.toFixed(2)}). Run more tasks or trials to tell.`;
+    verdict = `No significant difference: ${points}${onShared}${costText} (${flips}; p = ${pValue.toFixed(2)}). Run more tasks or trials to tell.`;
   }
   return {
     base,
@@ -178,6 +190,7 @@ export function compare(
     passRateDelta,
     pValue,
     significant,
+    direction,
     costPerSolvedRatio,
     verdict,
   };

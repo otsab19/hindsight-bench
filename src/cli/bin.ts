@@ -1,4 +1,5 @@
 #!/usr/bin/env node
-import { main } from './main.js';
+import { installSignalHandlers, main } from './main.js';
 
+installSignalHandlers();
 await main(process.argv.slice(2));
