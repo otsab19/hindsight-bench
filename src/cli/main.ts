@@ -9,7 +9,10 @@ import { readRecords, type TrialRecord } from '../results/store.js';
 import { runBench, type Variant } from '../run.js';
 import { createSandbox, removeLiveSandboxes, SetupError } from '../sandbox/index.js';
 import { addTask, draftTask } from '../tasks/add.js';
+import { lintTask } from '../tasks/lint.js';
 import { loadTasks, saveTasks, selectTasks, TasksError } from '../tasks/load.js';
+import { TaskSchema } from '../tasks/schema.js';
+import { suggestTasks } from '../tasks/suggest.js';
 import { killRunningProcesses } from '../util/exec.js';
 import { validateTasks } from '../validate.js';
 import { VERSION } from '../version.js';
@@ -29,6 +32,7 @@ Usage: hindsight <command> [options]
 Commands
   init                      Write a starter config (JS/TS, Python or Go), tasks file and .gitignore rule
   task add <fix-commit>     Draft a task from a commit that fixed a bug (with its tests)
+  task suggest              List past commits that would make good tasks
   validate                  Check tasks are fair: unchanged code fails, the real fix passes
   run --runner <name>       Run an agent on the tasks and grade it
   compare <base> <next>     Compare two runs (.jsonl): flips, significance, cost
@@ -60,6 +64,11 @@ validate
 
 task add <fix-commit>
   --id <id> --title <text> --category <name> --tests a,b --prompt <text>
+
+task suggest
+  --since <date>            Only commits since then ("6.months", "2026-01-01")
+  --limit <n>               How many to list (default 20)
+  --any-message             Also commits whose message doesn't sound like a fix
 
 compare <base> <next>
   --fail-on-regression      Exit 1 when the next run is significantly worse
@@ -111,12 +120,14 @@ async function cmdInit(args: string[]) {
 
 async function cmdTask(args: string[]) {
   const [sub, ...rest] = args;
-  if (sub !== 'add')
-    throw new UsageError(
-      'Usage: hindsight task add <fix-commit> [--id --title --category --tests --prompt]',
-    );
+  if (sub === 'add') return cmdTaskAdd(rest);
+  if (sub === 'suggest') return cmdTaskSuggest(rest);
+  throw new UsageError('Usage: hindsight task add <fix-commit> | hindsight task suggest');
+}
+
+async function cmdTaskAdd(args: string[]) {
   const { values, positionals } = parseArgs({
-    args: rest,
+    args,
     allowPositionals: true,
     options: {
       config: { type: 'string' },
@@ -143,10 +154,53 @@ async function cmdTask(args: string[]) {
   console.log(
     `${green('added')} ${task.id}: ${task.preFix} → ${task.fix}, hidden tests: ${task.hiddenTests.join(', ')}`,
   );
-  if (!values.prompt)
+  if (values.prompt) {
+    for (const warning of lintTask(config, TaskSchema.parse(task)))
+      console.log(`${yellow('warning')} ${warning.message}`);
+  } else {
     console.log(
       `${yellow('edit')} its prompt in ${path.relative(process.cwd(), config.tasksPath)}, then run ${bold(`hindsight validate --tasks ${task.id}`)}`,
     );
+  }
+}
+
+async function cmdTaskSuggest(args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      config: { type: 'string' },
+      since: { type: 'string' },
+      limit: { type: 'string' },
+      'any-message': { type: 'boolean' },
+    },
+  });
+  const limit = positiveInteger(values.limit, 'limit') ?? 20;
+  const config = await loadConfig(values.config ? { configPath: values.config } : {});
+  let existing: string[] = [];
+  try {
+    existing = loadTasks(config.tasksPath).map((task) => task.fix);
+  } catch {
+    // no tasks file yet
+  }
+  const suggestions = suggestTasks(config, {
+    ...(values.since ? { since: values.since } : {}),
+    limit,
+    anyMessage: values['any-message'] ?? false,
+    exclude: existing,
+  });
+  if (suggestions.length === 0) {
+    console.log(
+      'No commits found that change both tests and code. Try --any-message, an older --since, or check testFiles in the config.',
+    );
+    return;
+  }
+  console.log(`Commits that change tests and code, smallest first:\n`);
+  for (const suggestion of suggestions) {
+    const files = `${suggestion.sourceFiles.length} file${suggestion.sourceFiles.length === 1 ? '' : 's'}, ${suggestion.sourceLines} lines`;
+    console.log(`${bold(suggestion.fix.slice(0, 10))}  ${suggestion.subject}`);
+    console.log(`            ${dim(`${files} · tests: ${suggestion.tests.join(', ')}`)}`);
+  }
+  console.log(`\nAdd one with ${bold('hindsight task add <commit>')}.`);
 }
 
 async function cmdValidate(args: string[]) {
@@ -189,6 +243,8 @@ async function cmdValidate(args: string[]) {
           : red(`${goldPasses}/${result.gold.length} pass`);
       console.log(`[${done}/${total}] ${verdict} ${result.taskId}  noop: ${noop}  gold: ${gold}`);
       if (result.verdict !== 'ok') console.log(`        ${dim(result.reason)}`);
+      for (const warning of result.warnings)
+        console.log(`        ${yellow('warning')} ${warning.message}`);
     },
   });
   const broken = results.filter((result) => result.verdict === 'broken');

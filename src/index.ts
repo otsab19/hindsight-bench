@@ -20,7 +20,9 @@ export type { Runner, RunnerContext, RunnerResult, Usage } from './runners/types
 export { createSandbox, type Sandbox, SetupError } from './sandbox/index.js';
 export { mcnemarExact, passAtK, wilsonInterval } from './stats/index.js';
 export { addTask, draftTask } from './tasks/add.js';
+export { lintTask, type TaskWarning } from './tasks/lint.js';
 export { loadTasks, selectTasks, TasksError } from './tasks/load.js';
 export { type Task, type TaskInput, TaskSchema, TasksFileSchema } from './tasks/schema.js';
+export { type Suggestion, suggestTasks } from './tasks/suggest.js';
 export { type TaskValidation, validateTasks } from './validate.js';
 export { VERSION } from './version.js';

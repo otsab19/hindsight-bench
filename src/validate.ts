@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { ResolvedConfig } from './config/load.js';
 import type { TrialRecord } from './results/store.js';
 import { runBench } from './run.js';
+import { lintTask, type TaskWarning } from './tasks/lint.js';
 import type { Task } from './tasks/schema.js';
 
 export type TaskVerdict = 'ok' | 'broken' | 'flaky';
@@ -16,6 +17,16 @@ export interface TaskValidation {
   gold: TrialRecord[];
   verdict: TaskVerdict;
   reason: string;
+  /** Prompt problems found by `lintTask` (they don't change the verdict). */
+  warnings: TaskWarning[];
+}
+
+function safeLint(config: ResolvedConfig, task: Task): TaskWarning[] {
+  try {
+    return lintTask(config, task);
+  } catch {
+    return []; // a commit that can't be read is already reported by the runs above
+  }
 }
 
 /**
@@ -78,6 +89,7 @@ export async function validateTasks({
         gold: gold.records,
         verdict,
         reason,
+        warnings: safeLint(config, task),
       };
       results.push(result);
       onTask?.(result, { done: index + 1, total: tasks.length });
