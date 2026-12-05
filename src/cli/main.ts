@@ -60,6 +60,7 @@ run
   --compare <base.jsonl>    Add a comparison with an earlier run to the report
   --min-pass-rate <0..1>    Exit 1 when the pass rate is lower (for CI)
   --keep-sandboxes          Keep each sandbox, to look at what the agent did
+  --include-diffs           Save each agent's change as a .diff beside its transcript
   --include-flaky           Also run tasks marked flaky
 
 validate
@@ -295,6 +296,7 @@ async function cmdRun(args: string[]) {
       compare: { type: 'string' },
       'min-pass-rate': { type: 'string' },
       'keep-sandboxes': { type: 'boolean' },
+      'include-diffs': { type: 'boolean' },
       'include-flaky': { type: 'boolean' },
     },
   });
@@ -344,6 +346,7 @@ async function cmdRun(args: string[]) {
     timeoutSec,
     ...(values['run-id'] ? { runId: values['run-id'] } : {}),
     keepSandboxes: values['keep-sandboxes'] ?? false,
+    includeDiffs: values['include-diffs'] ?? false,
     onStart: ({ task, variant, trial, done, total }) =>
       tty &&
       process.stdout.write(

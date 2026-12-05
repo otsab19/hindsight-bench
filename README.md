@@ -63,6 +63,12 @@ npx hindsight-bench run --variants bench/variants.json --trials 3   # AGENTS.md 
 
 Before trusting a task, `validate` proves it is fair: with nothing changed it must fail, and with the real fix (the `gold` runner) it must pass. `--repeat 3` catches flaky tests. It also checks the prompt: a warning when it names something only the fix adds (a spoiler), or when the hidden tests use something only the fix adds that the prompt doesn't name (an impossible task).
 
+## What the results hold
+
+Everything stays on your machine: the tool makes no network calls of its own, so the agent CLIs it starts are the only traffic. A record holds file names, line counts, timings, usage, and the output of the check that failed (cut to 8,000 characters). The agent's output goes to a transcript beside it. Code is saved only with `run --include-diffs`, which writes each agent's change as a `.diff`, taken before the hidden tests go in.
+
+Check output, check commands, transcripts, diffs and error messages are redacted before they're written. The values of secret-named environment variables (`*_TOKEN`, `*_API_KEY`, `*PASSWORD*`…) and common key formats become `[REDACTED]`. The formats covered are GitHub, GitLab, Anthropic, OpenAI, AWS, Stripe, Slack, Google, npm, JWTs, private keys, credentials in URLs and auth headers, and `NAME=value` where the name ends in a secret word. Redaction is a safety net, not a guarantee: look at results before you publish them.
+
 ## Configuration
 
 `hindsight.config.mjs` (or `.ts`, `.js`, `.json`):
@@ -173,6 +179,7 @@ task add <fix-commit>     a task from a fix commit (--tests, --id, --title, --ca
 validate                  noop must fail, gold must pass; prompt warnings (--repeat n, --mark-flaky)
 run --runner <name>       --model --rules --trials --tasks --limit --timeout-sec --max-budget-usd
                           --arg (extra agent args) --compare <base.jsonl> --min-pass-rate (CI) --keep-sandboxes
+                          --include-diffs (save each agent's change)
 run --variants <file>     several variants on the same tasks, in one run
 compare <base> <next>     flips, deltas, significance (--fail-on-regression); or one variants run
 report <run.jsonl>        Markdown report, or --html (--compare, --out)
@@ -181,7 +188,7 @@ sandbox <task-id>         make a task's sandbox and keep it, to try it by hand
 
 Exit codes: 0 success; 1 a broken task, a pass rate under `--min-pass-rate`, or a significant regression with `--fail-on-regression`; 2 a usage or config error; 130 interrupted.
 
-There's also a library API: `runBench`, `validateTasks`, `gradeSandbox`, `compare`, `summarize`, `runReport`, `htmlReport`, `suggestTasks`, `lintTask`, `loadVariants`, `presets` and `defineConfig`.
+There's also a library API: `runBench`, `validateTasks`, `gradeSandbox`, `compare`, `summarize`, `runReport`, `htmlReport`, `suggestTasks`, `lintTask`, `loadVariants`, `redactSecrets`, `presets` and `defineConfig`.
 
 ## How this differs from SWE-bench
 

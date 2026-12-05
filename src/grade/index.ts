@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ResolvedConfig } from '../config/load.js';
 import type { RunnerResult } from '../runners/types.js';
-import { changedSinceBaseline, diffStats, readFileAt } from '../sandbox/git.js';
+import { changedSinceBaseline, diffStats, patchSinceBaseline, readFileAt } from '../sandbox/git.js';
 import type { Task } from '../tasks/schema.js';
 import { execShell } from '../util/exec.js';
 import { matchesAny } from '../util/glob.js';
+import { redactSecrets } from '../util/redact.js';
 import { effectiveMatrix, expandCommand, matrixCombinations } from './placeholders.js';
 
 /** Failure modes the grader sets itself; checks add their own ("compile", "lint", …). */
@@ -43,6 +44,8 @@ export interface Grade {
   /** Protected files the agent edited (restored before grading). */
   protectedChanged: string[];
   diff: { added: number; removed: number };
+  /** The agent's change as a unified diff, secrets redacted (only with `includePatch`). */
+  patch?: string;
   checks: CheckResult[];
 }
 
@@ -61,7 +64,8 @@ function writeFileAt(sandboxDir: string, file: string, content: Buffer | null): 
 /**
  * Grade what an agent left in a sandbox: hidden tests from the real fix go in (over anything the
  * agent did to them), protected files go back to how they were, then each check runs in order and
- * the first one to fail decides the failure mode.
+ * the first one to fail decides the failure mode. Check output and error text are redacted
+ * (`redactSecrets`) before they're returned.
  */
 export async function gradeSandbox({
   config,
@@ -69,19 +73,23 @@ export async function gradeSandbox({
   sandboxDir,
   runnerResult,
   allowNoChanges = false,
+  includePatch = false,
 }: {
   config: ResolvedConfig;
   task: Task;
   sandboxDir: string;
   runnerResult: RunnerResult;
   allowNoChanges?: boolean;
+  /** Also return the agent's change as a diff, taken before hidden tests and protected files go back. */
+  includePatch?: boolean;
 }): Promise<Grade> {
   const changedFiles = changedSinceBaseline(sandboxDir);
   const diff = diffStats(sandboxDir);
+  const patch = includePatch ? redactSecrets(patchSinceBaseline(sandboxDir)) : undefined;
   const hidden = new Set(task.hiddenTests);
   const tamperedTests = changedFiles.filter((file) => hidden.has(file));
   const protectedChanged = changedFiles.filter((file) => matchesAny(file, config.sandbox.protect));
-  const base = { changedFiles, tamperedTests, protectedChanged, diff };
+  const base = { changedFiles, tamperedTests, protectedChanged, diff, ...(patch ? { patch } : {}) };
   const stop = (failureMode: string, summary: string, checks: CheckResult[] = []): Grade => ({
     passed: false,
     failureMode,
@@ -91,7 +99,7 @@ export async function gradeSandbox({
   });
 
   if (runnerResult.timedOut) return stop('runner_timeout', 'The agent ran out of time.');
-  if (runnerResult.error) return stop('runner_error', runnerResult.error);
+  if (runnerResult.error) return stop('runner_error', redactSecrets(runnerResult.error));
   if (!allowNoChanges && changedFiles.length === 0) {
     return stop('no_changes', 'The agent changed nothing.');
   }
@@ -142,10 +150,9 @@ export async function gradeSandbox({
         maxOutputChars: CHECK_OUTPUT_LIMIT,
       });
       const passed = result.exitCode === 0 && !result.timedOut;
-      const output = [result.stdout, result.stderr, result.spawnError ?? '']
-        .filter(Boolean)
-        .join('\n')
-        .trim();
+      const output = redactSecrets(
+        [result.stdout, result.stderr, result.spawnError ?? ''].filter(Boolean).join('\n').trim(),
+      );
       const checkResult: CheckResult = {
         name: check.name,
         failureMode: check.failureMode,
@@ -154,7 +161,7 @@ export async function gradeSandbox({
         durationMs: result.durationMs,
         timedOut: result.timedOut,
         exitCode: result.exitCode,
-        command: expanded.command,
+        command: redactSecrets(expanded.command),
         output,
       };
       checks.push(checkResult);

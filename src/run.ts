@@ -18,6 +18,7 @@ import { commitFiles, headCommit } from './sandbox/git.js';
 import { createSandbox, type Sandbox, SetupError } from './sandbox/index.js';
 import type { Task } from './tasks/schema.js';
 import { matchesAny } from './util/glob.js';
+import { redactSecrets } from './util/redact.js';
 import { VERSION } from './version.js';
 
 export interface Variant {
@@ -40,6 +41,8 @@ export interface RunOptions {
   timeoutSec?: number;
   runId?: string;
   keepSandboxes?: boolean;
+  /** Write each agent's change as a .diff beside its transcript (results hold no code otherwise). */
+  includeDiffs?: boolean;
   /** For gold/noop: grade even when nothing changed. */
   allowNoChanges?: boolean;
   onTrial?: (record: TrialRecord, position: { done: number; total: number }) => void;
@@ -196,11 +199,12 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
             ...(variant.maxBudgetUsd !== undefined ? { maxBudgetUsd: variant.maxBudgetUsd } : {}),
             extraArgs: variant.extraArgs ?? [],
           });
+          const fileBase = path.join(transcriptsDir, `${task.id}.${slug(name)}.${trial}`);
           let transcriptPath: string | undefined;
           if (runnerResult.transcript?.trim()) {
             fs.mkdirSync(transcriptsDir, { recursive: true });
-            transcriptPath = path.join(transcriptsDir, `${task.id}.${slug(name)}.${trial}.txt`);
-            fs.writeFileSync(transcriptPath, runnerResult.transcript);
+            transcriptPath = `${fileBase}.txt`;
+            fs.writeFileSync(transcriptPath, redactSecrets(runnerResult.transcript));
           }
           const cost = withCost(config, runnerResult);
           const gradeStartedAt = Date.now();
@@ -210,7 +214,14 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
             sandboxDir: sandbox.dir,
             runnerResult,
             allowNoChanges: options.allowNoChanges ?? false,
+            includePatch: options.includeDiffs ?? false,
           });
+          let diffPath: string | undefined;
+          if (grade.patch) {
+            fs.mkdirSync(transcriptsDir, { recursive: true });
+            diffPath = `${fileBase}.diff`;
+            fs.writeFileSync(diffPath, grade.patch);
+          }
           record = {
             ...base,
             runner: runnerResult.runner,
@@ -232,6 +243,7 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
             ...(transcriptPath
               ? { transcriptPath: path.relative(config.resultsDir, transcriptPath) }
               : {}),
+            ...(diffPath ? { diffPath: path.relative(config.resultsDir, diffPath) } : {}),
           };
         } catch (error) {
           const isSetup = error instanceof SetupError;
@@ -241,7 +253,7 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
             model: variant.model ?? 'default',
             passed: false,
             failureMode: isSetup ? 'setup' : 'runner_error',
-            summary: (error as Error).message.slice(0, 1000),
+            summary: redactSecrets((error as Error).message).slice(0, 1000),
             durationMs: 0,
             gradeDurationMs: 0,
             usage: NO_USAGE,

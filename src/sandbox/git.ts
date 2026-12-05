@@ -151,6 +151,31 @@ export function changedSinceBaseline(dir: string): string[] {
   return [...new Set(files)].sort();
 }
 
+/**
+ * Everything changed since the baseline as a unified diff, new files included and binary files
+ * named only. Prefixes, colour and external diff tools are pinned so the user's git config can't
+ * change the output.
+ */
+export function patchSinceBaseline(dir: string): string {
+  spawnSync('git', ['add', '-A', '-N'], { cwd: dir });
+  const result = spawnSync(
+    'git',
+    [
+      '-c',
+      'diff.noprefix=false',
+      '-c',
+      'diff.mnemonicPrefix=false',
+      '-c',
+      'diff.relative=false',
+      'diff',
+      '--no-color',
+      '--no-ext-diff',
+    ],
+    { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  return result.stdout ?? '';
+}
+
 /** Lines added and removed since the baseline (untracked files counted in full). */
 export function diffStats(dir: string): { added: number; removed: number } {
   spawnSync('git', ['add', '-A', '-N'], { cwd: dir });

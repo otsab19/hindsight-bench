@@ -23,3 +23,6 @@ First release: the in-repo prototype as a package.
 - Sandboxes keep `export-ignore` paths and files committed despite `.gitignore`, and ignore global git hooks,
   excludes and line-ending settings. A merge commit can be a task's fix.
 - A demo repository (`node examples/demo/create.mjs <dir>`): six realistic bugs with their fixes and tests.
+- Secrets are redacted from check output, check commands, transcripts and error messages before they're
+  written: secret-named environment values and common key formats.
+- `run --include-diffs`: save each agent's change as a `.diff` beside its transcript.

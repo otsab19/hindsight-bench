@@ -35,7 +35,7 @@ The benchmark is worth exactly as much as its isolation. Keep each of these true
 - **Prepared files are baseline.** Dependencies, `copy` files and the rules file are excluded or committed before the agent starts, so `changedFiles` lists only the agent's own work.
 - **Sandbox git is machine-independent.** `initBaseline` sets the sandbox's own hooks path, excludes file, autocrlf and fsmonitor; the user's global git config never decides a result. Every commit the tool makes passes `--no-verify`.
 - **Results survive a crash.** Each record is appended as soon as its trial ends. Ctrl-C reaches `killRunningProcesses` and `removeLiveSandboxes` through the CLI's signal handlers: commands run in their own process group, so nothing else stops an agent.
-- **Local and private.** The tool makes no network calls of its own; the agent CLIs it starts are the only traffic. Records keep file names, line counts and the failing check's clipped output, and transcripts are written beside them; nothing leaves the results folder.
+- **Local and private.** The tool makes no network calls of its own; the agent CLIs it starts are the only traffic. Records keep file names, line counts and the failing check's clipped output; transcripts, and diffs with `--include-diffs`, are written beside them. Any text an agent, a check or an error produced goes through `redactSecrets` (`src/util/redact.ts`) before it's written; `test/privacy.test.ts` checks no secret reaches the results folder.
 
 ## Conventions
 

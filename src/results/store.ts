@@ -30,7 +30,10 @@ export interface TrialRecord {
   /** How the change compares with the real fix's files (tests and ignored files left out). */
   scope: { goldFiles: number; touchedGoldFiles: number; extraFiles: number };
   checks: CheckResult[];
+  /** The agent's output, secrets redacted (relative to the results folder). */
   transcriptPath?: string;
+  /** The agent's change as a unified diff, with `--include-diffs` (relative to the results folder). */
+  diffPath?: string;
 }
 
 export interface RunManifest {

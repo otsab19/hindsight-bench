@@ -168,6 +168,7 @@ function failures(records: TrialRecord[], withVariant: boolean): string {
       check?.command ? `<p class="muted">Check <code>${esc(check.command)}</code></p>` : '',
       check?.output ? `<pre>${esc(check.output)}</pre>` : '',
       record.transcriptPath ? `<p class="muted">Transcript: ${esc(record.transcriptPath)}</p>` : '',
+      record.diffPath ? `<p class="muted">Diff: ${esc(record.diffPath)}</p>` : '',
     ];
     const label = `${record.taskId}${record.trial > 1 ? ` #${record.trial}` : ''}${withVariant ? ` · ${record.variant}` : ''}`;
     return `<details><summary><strong>${esc(label)}</strong> <span class="muted">${esc(record.failureMode)}</span></summary>${parts.join('')}</details>`;
