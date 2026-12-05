@@ -36,3 +36,12 @@ First release: the in-repo prototype as a package.
   CPU and memory limits, and none of your environment variables; the manifest records the image id.
 - `task add --draft-prompt`: an agent drafts the prompt from the commit message and the hidden tests, in an
   empty folder; the draft is checked for spoilers.
+- `pass^k` (`passAllK`) consistency metric alongside `pass@k` in summaries, Markdown and HTML reports.
+- Upgraded self-contained HTML report: light/dark toggle, variant summary table, pass-rate breakdown by
+  category, click-through from failing tasks to their failure details, filter chips by failure mode and
+  variant, and syntax-tinted inline diffs when `--include-diffs` was used.
+- Static docs site and live interactive sample report in `docs/`, with a GitHub Pages deploy workflow
+  and a terminal demo SVG in the README.
+- Bug fixes: create parent directories for nested `sandbox.rulesFile` paths (e.g.
+  `.github/copilot-instructions.md`), avoid `NaN` SVG coordinates when all variants report `$0` cost,
+  and report missing result files or bad runner setup cleanly with exit code 2.

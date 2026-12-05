@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Demo repo: AGENTS.md vs strict rules (illustrative sample)</title><style>
+.viz-root{color-scheme:light;--page:#f6f7f9;--surface-1:#ffffff;--surface-2:#f0f2f5;--text-primary:#14171c;
+--text-secondary:#5b6472;--grid:#e6e9ef;--axis:#bcc4d0;--border:rgba(16,24,40,.10);
+--series-1:#2563eb;--series-2:#7c3aed;--series-3:#0891b2;--series-4:#d97706;
+--good:#15803d;--good-bg:rgba(21,128,61,.11);--warning:#b45309;--warning-bg:rgba(217,119,6,.13);
+--critical:#dc2626;--critical-bg:rgba(220,38,38,.10);--diff-add:rgba(21,128,61,.12);--diff-del:rgba(220,38,38,.11);
+background:var(--page);color:var(--text-primary);font:14px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+min-height:100vh;padding:32px 24px 48px}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;
+--page:#0c0f14;--surface-1:#141923;--surface-2:#1b2230;--text-primary:#eef2f7;--text-secondary:#98a4b7;
+--grid:#242d3d;--axis:#3c4960;--border:rgba(255,255,255,.10);
+--series-1:#60a5fa;--series-2:#a78bfa;--series-3:#22d3ee;--series-4:#fbbf24;
+--good:#4ade80;--good-bg:rgba(74,222,128,.14);--warning:#fbbf24;--warning-bg:rgba(251,191,36,.15);
+--critical:#f87171;--critical-bg:rgba(248,113,113,.15);--diff-add:rgba(74,222,128,.13);--diff-del:rgba(248,113,113,.14)}}
+:root[data-theme="dark"] .viz-root{color-scheme:dark;
+--page:#0c0f14;--surface-1:#141923;--surface-2:#1b2230;--text-primary:#eef2f7;--text-secondary:#98a4b7;
+--grid:#242d3d;--axis:#3c4960;--border:rgba(255,255,255,.10);
+--series-1:#60a5fa;--series-2:#a78bfa;--series-3:#22d3ee;--series-4:#fbbf24;
+--good:#4ade80;--good-bg:rgba(74,222,128,.14);--warning:#fbbf24;--warning-bg:rgba(251,191,36,.15);
+--critical:#f87171;--critical-bg:rgba(248,113,113,.15);--diff-add:rgba(74,222,128,.13);--diff-del:rgba(248,113,113,.14)}
+*{box-sizing:border-box}
+body{margin:0}
+main{max-width:1120px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin:0 0 24px}
+h1{font-size:24px;letter-spacing:-.02em;margin:0 0 4px}
+h2{font-size:15px;letter-spacing:-.01em;margin:0 0 12px}
+.sub{color:var(--text-secondary);margin:0;font-size:13px}
+.theme-btn{appearance:none;background:var(--surface-1);color:var(--text-secondary);border:1px solid var(--border);
+border-radius:8px;padding:6px 12px;font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap}
+.theme-btn:hover{color:var(--text-primary);background:var(--surface-2)}
+.card{background:var(--surface-1);border:1px solid var(--border);border-radius:10px;padding:20px;margin:0 0 16px}
+.grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+.grid-2 .card{margin:0}
+.grid-wrap{margin:0 0 16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:0 0 16px}
+.tile{background:var(--surface-1);border:1px solid var(--border);border-radius:10px;padding:16px 18px}
+.tile .label{color:var(--text-secondary);font-size:12px;font-weight:500;text-transform:uppercase;letter-spacing:.04em}
+.tile .value{font-size:28px;font-weight:650;letter-spacing:-.02em;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.tile .note{color:var(--text-secondary);font-size:12px}
+.verdict-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 8px}
+.verdict-head h2{margin:0}
+.pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}
+.pill.good{background:var(--good-bg);color:var(--good)}
+.pill.bad{background:var(--critical-bg);color:var(--critical)}
+.pill.neutral{background:var(--surface-2);color:var(--text-secondary)}
+.verdict{font-weight:500;margin:0 0 8px}
+.flips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0;font-size:12px}
+.flip{padding:2px 8px;border-radius:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.flip.fixed{background:var(--good-bg);color:var(--good)}
+.flip.regressed{background:var(--critical-bg);color:var(--critical)}
+.bars{display:grid;grid-template-columns:minmax(120px,max-content) 1fr;gap:8px 12px;align-items:center}
+.bars .name{color:var(--text-secondary);font-size:13px;text-align:right;overflow-wrap:anywhere}
+.track{position:relative;height:24px;border-left:1px solid var(--axis)}
+.bar{position:absolute;left:0;top:5px;height:14px;background:var(--series-1);border-radius:0 4px 4px 0;outline:none;transition:filter .12s}
+.bar.good{background:var(--good)}.bar.bad{background:var(--critical)}.bar.warn{background:var(--warning)}
+.bar:hover,.bar:focus-visible{filter:brightness(1.15)}
+.ci{position:absolute;top:11px;height:2px;background:var(--text-primary);opacity:.65}
+.ci::before,.ci::after{content:"";position:absolute;top:-3px;width:2px;height:8px;background:var(--text-primary)}
+.ci::before{left:0}.ci::after{right:0}
+.tip-value{position:absolute;top:2px;font-size:12px;color:var(--text-primary);white-space:nowrap;padding-left:8px;font-variant-numeric:tabular-nums}
+.table-wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--grid);vertical-align:top}
+th{color:var(--text-secondary);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.03em}
+tbody tr:last-child td{border-bottom:0}
+.cat-tag{display:inline-block;padding:2px 7px;border-radius:6px;background:var(--surface-2);color:var(--text-secondary);font-size:12px}
+.status{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-weight:500;text-decoration:none;color:inherit}
+a.status:hover{text-decoration:underline}
+.status i{font-style:normal;display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;
+font-size:11px;font-weight:700;color:#fff}
+.status.pass i{background:var(--good)}.status.fail i{background:var(--critical)}
+.status.partial i{background:var(--warning);color:#fff}
+.muted{color:var(--text-secondary);font-size:13px}
+.small{font-size:12px}
+.controls{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{appearance:none;background:var(--surface-2);color:var(--text-secondary);border:1px solid transparent;
+border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}
+.chip:hover{color:var(--text-primary)}
+.chip.active{background:var(--series-1);color:#fff}
+details.fail-item{border-top:1px solid var(--grid);padding:10px 0}
+details.fail-item:first-of-type{border-top:0}
+details.fail-item.flash{background:var(--surface-2);border-radius:6px;padding:10px}
+details.fail-item summary{cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;list-style:none}
+details.fail-item summary::-webkit-details-marker{display:none}
+details.fail-item summary::before{content:"▸";color:var(--text-secondary);transition:transform .12s}
+details.fail-item[open] summary::before{transform:rotate(90deg)}
+details.diff-box{margin:10px 0 0;border:1px solid var(--border);border-radius:6px;padding:8px 10px;background:var(--page)}
+details.diff-box summary{cursor:pointer;font-size:12px;color:var(--text-secondary);font-weight:500}
+pre{background:var(--page);border:1px solid var(--border);border-radius:6px;padding:10px 12px;overflow:auto;
+max-height:360px;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0}
+pre.diff{border:0;padding:8px 0 0;margin:0;white-space:pre;overflow-x:auto}
+pre.diff .add{display:block;background:var(--diff-add);padding:0 6px}
+pre.diff .del{display:block;background:var(--diff-del);padding:0 6px}
+pre.diff .hunk{display:block;color:var(--series-1);padding:2px 6px}
+pre.diff .ctx{display:block;padding:0 6px;color:var(--text-secondary)}
+code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--surface-2);padding:1px 5px;border-radius:4px}
+svg text{fill:var(--text-secondary);font-size:12px}
+.dot{stroke:var(--surface-1);stroke-width:2}
+.hit{outline:none}.hit:focus-visible{stroke:var(--text-primary);stroke-width:1.5}
+.summary-table{margin-top:16px}
+footer{color:var(--text-secondary);font-size:12px;margin-top:20px}
+#tooltip{position:fixed;pointer-events:none;background:var(--surface-1);color:var(--text-primary);
+border:1px solid var(--border);border-radius:8px;padding:7px 11px;font-size:12px;box-shadow:0 6px 20px rgba(0,0,0,.18);
+display:none;max-width:340px;z-index:20}
+#tooltip strong{display:block;font-size:13px;margin-bottom:2px}
+</style></head>
+<body><div class="viz-root"><main>
+<header><div><h1>Demo repo: AGENTS.md vs strict rules (illustrative sample)</h1><p class="sub">3 variants · 6 tasks · 54 attempts</p></div><button type="button" class="theme-btn" id="theme-toggle">Dark mode</button></header>
+<div class="card"><h2>Pass rate by variant</h2><p class="muted small" style="margin:-6px 0 12px">Bars show the pass rate; whiskers show the 95% Wilson interval.</p><div class="bars"><div class="name">AGENTS.md (claude-code)</div><div class="track">
+<div class="bar" style="width:43.333333333333336%;background:var(--series-1)" tabindex="0" data-tip="55.6% (10/18) · $1.68
+AGENTS.md (claude-code)"></div>
+<div class="ci" style="left:26.298534154036275%;width:calc(58.84379974091649% - 26.298534154036275%)"></div>
+<div class="tip-value" style="left:58.84379974091649%">55.6%</div></div>
+<div class="name">AGENTS.strict.md (claude-code)</div><div class="track">
+<div class="bar" style="width:73.66666666666667%;background:var(--series-2)" tabindex="0" data-tip="94.4% (17/18) · $1.48
+AGENTS.strict.md (claude-code)"></div>
+<div class="ci" style="left:57.90891615443413%;width:calc(77.22975500518791% - 57.90891615443413%)"></div>
+<div class="tip-value" style="left:77.22975500518791%">94.4%</div></div>
+<div class="name">AGENTS.strict.md (codex)</div><div class="track">
+<div class="bar" style="width:65.00000000000001%;background:var(--series-3)" tabindex="0" data-tip="83.3% (15/18) · $0.9810 est.
+AGENTS.strict.md (codex)"></div>
+<div class="ci" style="left:47.40645028207979%;width:calc(73.4475530876367% - 47.40645028207979%)"></div>
+<div class="tip-value" style="left:73.4475530876367%">83.3%</div></div></div><div class="table-wrap summary-table"><table><thead><tr><th>Variant</th><th>Pass rate</th><th>95% CI</th><th>Solved</th><th>pass@3 / pass^3</th><th>Total cost</th><th>Per solved</th><th>Median time</th></tr></thead>
+<tbody><tr><td><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--series-1);margin-right:8px"></span><strong>AGENTS.md (claude-code)</strong></td>
+<td><strong>55.6%</strong> <span class="muted small">(10/18)</span></td>
+<td class="muted small">33.7%–75.4%</td>
+<td>3/6</td>
+<td>83.3% / 33.3%</td><td>$1.68</td>
+<td>$0.1677</td>
+<td>25.0s</td></tr>
+<tr><td><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--series-2);margin-right:8px"></span><strong>AGENTS.strict.md (claude-code)</strong></td>
+<td><strong>94.4%</strong> <span class="muted small">(17/18)</span></td>
+<td class="muted small">74.2%–99.0%</td>
+<td>6/6</td>
+<td>100.0% / 83.3%</td><td>$1.48</td>
+<td>$0.0874</td>
+<td>23.5s</td></tr>
+<tr><td><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--series-3);margin-right:8px"></span><strong>AGENTS.strict.md (codex)</strong></td>
+<td><strong>83.3%</strong> <span class="muted small">(15/18)</span></td>
+<td class="muted small">60.8%–94.2%</td>
+<td>5/6</td>
+<td>100.0% / 66.7%</td><td>$0.9810 <span class="muted small">est.</span></td>
+<td>$0.0654</td>
+<td>19.4s</td></tr></tbody></table></div></div>
+<div class="card"><div class="verdict-head"><h2>AGENTS.strict.md (claude-code) vs AGENTS.md (claude-code)</h2><span class="pill neutral">Not significant</span></div>
+<p class="verdict">No significant difference: +39 pts pass rate (95% CI +11..+67), 0.52× cost per solved task (95% CI 0.25..0.77×) (3 fixed, 0 regressed; p = 0.25). Run more tasks or trials to tell.</p><div class="flips"><span class="flip fixed">+ fixed: debounce-fires-once</span><span class="flip fixed">+ fixed: events-local-day</span><span class="flip fixed">+ fixed: delete-needs-owner</span></div></div>
+<div class="card"><div class="verdict-head"><h2>AGENTS.strict.md (codex) vs AGENTS.md (claude-code)</h2><span class="pill neutral">Not significant</span></div>
+<p class="verdict">No significant difference: +28 pts pass rate (95% CI -17..+67), 0.39× cost per solved task (95% CI 0.17..0.74×) (3 fixed, 1 regressed; p = 0.63). Run more tasks or trials to tell.</p><div class="flips"><span class="flip fixed">+ fixed: debounce-fires-once</span><span class="flip fixed">+ fixed: events-local-day</span><span class="flip fixed">+ fixed: delete-needs-owner</span><span class="flip regressed">− regressed: unsubscribe-leak</span></div></div>
+<div class="card"><h2>Pass rate against cost per solved trial</h2><p class="muted small" style="margin:-6px 0 12px">Higher and further left is better: more bugs fixed for less spend.</p>
+<svg viewBox="0 0 680 280" width="100%" style="max-width:680px" role="img" aria-label="Pass rate against cost per solved trial, one dot per variant">
+<line x1="56" x2="520" y1="240" y2="240" stroke="var(--grid)"/><text x="48" y="244" text-anchor="end">0%</text><line x1="56" x2="520" y1="185" y2="185" stroke="var(--grid)"/><text x="48" y="189" text-anchor="end">25%</text><line x1="56" x2="520" y1="130" y2="130" stroke="var(--grid)"/><text x="48" y="134" text-anchor="end">50%</text><line x1="56" x2="520" y1="75" y2="75" stroke="var(--grid)"/><text x="48" y="79" text-anchor="end">75%</text><line x1="56" x2="520" y1="20" y2="20" stroke="var(--grid)"/><text x="48" y="24" text-anchor="end">100%</text><line x1="56" x2="520" y1="240" y2="240" stroke="var(--axis)"/>
+<text x="56" y="272">$0</text><text x="288" y="272" text-anchor="middle">$0.0922</text><text x="520" y="272" text-anchor="end">$0.1845 per solved trial</text>
+<circle class="dot" cx="477.8181818181818" cy="117.77777777777777" r="6.5" fill="var(--series-1)"/><circle class="hit" cx="477.8181818181818" cy="117.77777777777777" r="14" fill="transparent" tabindex="0" data-tip="55.6% · $0.1677 per solved trial
+AGENTS.md (claude-code)"/><text x="489.8181818181818" y="121.77777777777777" style="fill:var(--text-primary);font-weight:500">AGENTS.md (claude-code)</text><circle class="dot" cx="275.72008839313895" cy="32.22222222222223" r="6.5" fill="var(--series-2)"/><circle class="hit" cx="275.72008839313895" cy="32.22222222222223" r="14" fill="transparent" tabindex="0" data-tip="94.4% · $0.0874 per solved trial
+AGENTS.strict.md (claude-code)"/><text x="287.72008839313895" y="22.22222222222223" style="fill:var(--text-primary);font-weight:500">AGENTS.strict.md (claude-code)</text><circle class="dot" cx="220.5015449666613" cy="56.66666666666666" r="6.5" fill="var(--series-3)"/><circle class="hit" cx="220.5015449666613" cy="56.66666666666666" r="14" fill="transparent" tabindex="0" data-tip="83.3% · $0.0654 per solved trial
+AGENTS.strict.md (codex)"/><text x="232.5015449666613" y="60.66666666666666" style="fill:var(--text-primary);font-weight:500">AGENTS.strict.md (codex)</text></svg></div>
+<div class="grid-2 grid-wrap"><div class="card"><h2>How attempts ended</h2><div class="bars"><div class="name">pass</div><div class="track">
+<div class="bar good" style="width:78%" tabindex="0" data-tip="42 trials
+pass"></div>
+
+<div class="tip-value" style="left:78%">42</div></div>
+<div class="name">hidden_test_fail</div><div class="track">
+<div class="bar bad" style="width:20.42857142857143%" tabindex="0" data-tip="11 trials
+hidden_test_fail"></div>
+
+<div class="tip-value" style="left:20.42857142857143%">11</div></div>
+<div class="name">regression</div><div class="track">
+<div class="bar bad" style="width:1.8571428571428572%" tabindex="0" data-tip="1 trial
+regression"></div>
+
+<div class="tip-value" style="left:1.8571428571428572%">1</div></div></div></div><div class="card"><h2>Pass rate by category</h2><div class="bars"><div class="name">off-by-one</div><div class="track">
+<div class="bar good" style="width:78%" tabindex="0" data-tip="100.0% (9/9 trials)
+off-by-one"></div>
+
+<div class="tip-value" style="left:78%">100.0% (9/9)</div></div>
+<div class="name">numeric</div><div class="track">
+<div class="bar" style="width:69.33333333333333%" tabindex="0" data-tip="88.9% (8/9 trials)
+numeric"></div>
+
+<div class="tip-value" style="left:69.33333333333333%">88.9% (8/9)</div></div>
+<div class="name">async</div><div class="track">
+<div class="bar" style="width:60.66666666666667%" tabindex="0" data-tip="77.8% (7/9 trials)
+async"></div>
+
+<div class="tip-value" style="left:60.66666666666667%">77.8% (7/9)</div></div>
+<div class="name">events</div><div class="track">
+<div class="bar" style="width:60.66666666666667%" tabindex="0" data-tip="77.8% (7/9 trials)
+events"></div>
+
+<div class="tip-value" style="left:60.66666666666667%">77.8% (7/9)</div></div>
+<div class="name">auth</div><div class="track">
+<div class="bar" style="width:51.99999999999999%" tabindex="0" data-tip="66.7% (6/9 trials)
+auth"></div>
+
+<div class="tip-value" style="left:51.99999999999999%">66.7% (6/9)</div></div>
+<div class="name">dates</div><div class="track">
+<div class="bar" style="width:43.333333333333336%" tabindex="0" data-tip="55.6% (5/9 trials)
+dates"></div>
+
+<div class="tip-value" style="left:43.333333333333336%">55.6% (5/9)</div></div></div></div></div>
+<div class="card"><h2>Tasks</h2><div class="table-wrap"><table><thead><tr><th>Task</th><th>Category</th><th>AGENTS.md (claude-code)</th><th>AGENTS.strict.md (claude-code)</th><th>AGENTS.strict.md (codex)</th></tr></thead>
+<tbody><tr><td><strong>cents-rounding</strong><div class="muted small">Some amounts lose a cent</div></td><td><span class="cat-tag">numeric</span></td><td><a class="status partial" href="#fail-cents-rounding-agents-md-claude-code-3" data-jump="fail-cents-rounding-agents-md-claude-code-3"><i aria-hidden="true">!</i>2/3 pass</a> <span class="muted small">regression</span></td><td><span class="status pass"><i aria-hidden="true">✓</i>3/3 pass</span></td><td><span class="status pass"><i aria-hidden="true">✓</i>3/3 pass</span></td></tr>
+<tr><td><strong>pagination-first-page</strong><div class="muted small">The first page is skipped</div></td><td><span class="cat-tag">off-by-one</span></td><td><span class="status pass"><i aria-hidden="true">✓</i>3/3 pass</span></td><td><span class="status pass"><i aria-hidden="true">✓</i>3/3 pass</span></td><td><span class="status pass"><i aria-hidden="true">✓</i>3/3 pass</span></td></tr>
+<tr><td><strong>debounce-fires-once</strong><div class="muted small">Debounced search fires for every keystroke</div></td><td><span class="cat-tag">async</span></td><td><a class="status partial" href="#fail-debounce-fires-once-agents-md-claude-code-2" data-jump="fail-debounce-fires-once-agents-md-claude-code-2"><i aria-hidden="true">!</i>1/3 pass</a> <span class="muted small">hidden_test_fail</span></td><td><span class="status pass"><i aria-hidden="true">✓</i>3/3 pass</span></td><td><span class="status pass"><i aria-hidden="true">✓</i>3/3 pass</span></td></tr>
+<tr><td><strong>events-local-day</strong><div class="muted small">Evening events show up on the next day</div></td><td><span class="cat-tag">dates</span></td><td><a class="status partial" href="#fail-events-local-day-agents-md-claude-code-1" data-jump="fail-events-local-day-agents-md-claude-code-1"><i aria-hidden="true">!</i>1/3 pass</a> <span class="muted small">hidden_test_fail</span></td><td><a class="status partial" href="#fail-events-local-day-agents-strict-md-claude-code-3" data-jump="fail-events-local-day-agents-strict-md-claude-code-3"><i aria-hidden="true">!</i>2/3 pass</a> <span class="muted small">hidden_test_fail</span></td><td><a class="status partial" href="#fail-events-local-day-agents-strict-md-codex-2" data-jump="fail-events-local-day-agents-strict-md-codex-2"><i aria-hidden="true">!</i>2/3 pass</a> <span class="muted small">hidden_test_fail</span></td></tr>
+<tr><td><strong>delete-needs-owner</strong><div class="muted small">Anyone can delete any project</div></td><td><span class="cat-tag">auth</span></td><td><a class="status fail" href="#fail-delete-needs-owner-agents-md-claude-code-1" data-jump="fail-delete-needs-owner-agents-md-claude-code-1"><i aria-hidden="true">✗</i>fail</a> <span class="muted small">hidden_test_fail</span></td><td><span class="status pass"><i aria-hidden="true">✓</i>3/3 pass</span></td><td><span class="status pass"><i aria-hidden="true">✓</i>3/3 pass</span></td></tr>
+<tr><td><strong>unsubscribe-leak</strong><div class="muted small">Unsubscribing leaves the listener behind</div></td><td><span class="cat-tag">events</span></td><td><span class="status pass"><i aria-hidden="true">✓</i>3/3 pass</span></td><td><span class="status pass"><i aria-hidden="true">✓</i>3/3 pass</span></td><td><a class="status partial" href="#fail-unsubscribe-leak-agents-strict-md-codex-1" data-jump="fail-unsubscribe-leak-agents-strict-md-codex-1"><i aria-hidden="true">!</i>1/3 pass</a> <span class="muted small">hidden_test_fail</span></td></tr></tbody></table></div></div>
+<div class="card"><h2>Why attempts failed</h2><div class="controls" id="failure-filters">
+<div class="chips">
+<button type="button" class="chip active" data-filter-mode="all">All (12)</button>
+<button type="button" class="chip" data-filter-mode="hidden_test_fail">hidden_test_fail (11)</button><button type="button" class="chip" data-filter-mode="regression">regression (1)</button>
+<span style="width:8px"></span><button type="button" class="chip active" data-filter-variant="all">All variants</button><button type="button" class="chip" data-filter-variant="AGENTS.md (claude-code)">AGENTS.md (claude-code)</button><button type="button" class="chip" data-filter-variant="AGENTS.strict.md (claude-code)">AGENTS.strict.md (claude-code)</button><button type="button" class="chip" data-filter-variant="AGENTS.strict.md (codex)">AGENTS.strict.md (codex)</button>
+</div>
+<button type="button" class="theme-btn" id="toggle-all-failures">Expand all</button>
+</div><details class="fail-item" id="fail-cents-rounding-agents-md-claude-code-3" data-mode="regression" data-variant="AGENTS.md (claude-code)"><summary><strong>cents-rounding #3 · AGENTS.md (claude-code)</strong> <span class="pill bad">regression</span> <span class="muted small">25.1s</span></summary><p>regression failed.</p><p class="muted small">Changed: <code>src/money.js</code> (+4 −2; gold files 1/1, extra 0)</p><p class="muted small">Check: <code>node --test test/basic.test.mjs</code></p><pre>✖ formats cents (1.03ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  &#39;12.3&#39; !== &#39;12.34&#39;</pre></details>
+<details class="fail-item" id="fail-debounce-fires-once-agents-md-claude-code-2" data-mode="hidden_test_fail" data-variant="AGENTS.md (claude-code)"><summary><strong>debounce-fires-once #2 · AGENTS.md (claude-code)</strong> <span class="pill bad">hidden_test_fail</span> <span class="muted small">21.5s</span></summary><p>hidden-tests failed.</p><p class="muted small">Changed: <code>src/debounce.js</code> (+2 −1; gold files 1/1, extra 1)</p><p class="muted small">Check: <code>node --test test/debounce.test.mjs</code></p><pre>✖ runs once with the last arguments (1.94ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+    [
+  +   &#39;a&#39;
+  -   &#39;abc&#39;
+    ]</pre><details class="diff-box"><summary>Agent diff (+2 −1)</summary><pre class="diff"><span class="hunk">diff --git a/src/debounce.js b/src/debounce.js</span><span class="ctx">--- a/src/debounce.js</span><span class="ctx">+++ b/src/debounce.js</span><span class="hunk">@@ -1,7 +1,8 @@</span><span class="ctx"> export function debounce(fn, ms) {</span><span class="ctx">   let timer;</span><span class="ctx">   return (...args) =&gt; {</span><span class="del">-    timer = setTimeout(() =&gt; fn(...args), ms);</span><span class="add">+    if (timer) return;</span><span class="add">+    timer = setTimeout(() =&gt; { timer = undefined; fn(...args); }, ms);</span><span class="ctx">   };</span><span class="ctx"> }</span></pre></details></details>
+<details class="fail-item" id="fail-debounce-fires-once-agents-md-claude-code-3" data-mode="hidden_test_fail" data-variant="AGENTS.md (claude-code)"><summary><strong>debounce-fires-once #3 · AGENTS.md (claude-code)</strong> <span class="pill bad">hidden_test_fail</span> <span class="muted small">22.8s</span></summary><p>hidden-tests failed.</p><p class="muted small">Changed: <code>src/debounce.js</code> (+2 −1; gold files 1/1, extra 0)</p><p class="muted small">Check: <code>node --test test/debounce.test.mjs</code></p><pre>✖ runs once with the last arguments (1.94ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+    [
+  +   &#39;a&#39;
+  -   &#39;abc&#39;
+    ]</pre></details>
+<details class="fail-item" id="fail-events-local-day-agents-md-claude-code-1" data-mode="hidden_test_fail" data-variant="AGENTS.md (claude-code)"><summary><strong>events-local-day · AGENTS.md (claude-code)</strong> <span class="pill bad">hidden_test_fail</span> <span class="muted small">23.4s</span></summary><p>hidden-tests failed.</p><p class="muted small">Changed: <code>src/events.js</code> (+2 −1; gold files 1/1, extra 0)</p><p class="muted small">Check: <code>node --test test/events.test.mjs</code></p><pre>✖ groups by the local day (2.41ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+    {
+  +   &#39;2026-03-02&#39;: [
+  -   &#39;2026-03-01&#39;: [
+        { at: &#39;2026-03-02T02:00:00Z&#39;, name: &#39;dinner&#39; }
+      ],
+      &#39;2026-03-02&#39;: [
+        { at: &#39;2026-03-02T14:00:00Z&#39;, name: &#39;standup&#39; }
+      ]
+    }</pre><details class="diff-box"><summary>Agent diff (+2 −1)</summary><pre class="diff"><span class="hunk">diff --git a/src/events.js b/src/events.js</span><span class="ctx">--- a/src/events.js</span><span class="ctx">+++ b/src/events.js</span><span class="hunk">@@ -2,5 +2,6 @@</span><span class="ctx"> export function groupByDay(events, timeZone) {</span><span class="ctx">   const groups = {};</span><span class="ctx">   for (const event of events) {</span><span class="del">-    const day = new Date(event.at).toISOString().slice(0, 10);</span><span class="add">+    const local = new Date(new Date(event.at).toLocaleString(&#39;en-US&#39;, { timeZone }));</span><span class="add">+    const day = local.toISOString().slice(0, 10);</span><span class="ctx">     (groups[day] ??= []).push(event);</span><span class="ctx">   }</span><span class="ctx">   return groups;</span></pre></details></details>
+<details class="fail-item" id="fail-events-local-day-agents-md-claude-code-2" data-mode="hidden_test_fail" data-variant="AGENTS.md (claude-code)"><summary><strong>events-local-day #2 · AGENTS.md (claude-code)</strong> <span class="pill bad">hidden_test_fail</span> <span class="muted small">24.8s</span></summary><p>hidden-tests failed.</p><p class="muted small">Changed: <code>src/events.js</code> (+2 −1; gold files 1/1, extra 1)</p><p class="muted small">Check: <code>node --test test/events.test.mjs</code></p><pre>✖ groups by the local day (2.41ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+    {
+  +   &#39;2026-03-02&#39;: [
+  -   &#39;2026-03-01&#39;: [
+        { at: &#39;2026-03-02T02:00:00Z&#39;, name: &#39;dinner&#39; }
+      ],
+      &#39;2026-03-02&#39;: [
+        { at: &#39;2026-03-02T14:00:00Z&#39;, name: &#39;standup&#39; }
+      ]
+    }</pre></details>
+<details class="fail-item" id="fail-events-local-day-agents-strict-md-claude-code-3" data-mode="hidden_test_fail" data-variant="AGENTS.strict.md (claude-code)"><summary><strong>events-local-day #3 · AGENTS.strict.md (claude-code)</strong> <span class="pill bad">hidden_test_fail</span> <span class="muted small">18.8s</span></summary><p>hidden-tests failed.</p><p class="muted small">Changed: <code>src/events.js</code> (+2 −1; gold files 1/1, extra 0)</p><p class="muted small">Check: <code>node --test test/events.test.mjs</code></p><pre>✖ groups by the local day (2.41ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+    {
+  +   &#39;2026-03-02&#39;: [
+  -   &#39;2026-03-01&#39;: [
+        { at: &#39;2026-03-02T02:00:00Z&#39;, name: &#39;dinner&#39; }
+      ],
+      &#39;2026-03-02&#39;: [
+        { at: &#39;2026-03-02T14:00:00Z&#39;, name: &#39;standup&#39; }
+      ]
+    }</pre><details class="diff-box"><summary>Agent diff (+2 −1)</summary><pre class="diff"><span class="hunk">diff --git a/src/events.js b/src/events.js</span><span class="ctx">--- a/src/events.js</span><span class="ctx">+++ b/src/events.js</span><span class="hunk">@@ -2,5 +2,6 @@</span><span class="ctx"> export function groupByDay(events, timeZone) {</span><span class="ctx">   const groups = {};</span><span class="ctx">   for (const event of events) {</span><span class="del">-    const day = new Date(event.at).toISOString().slice(0, 10);</span><span class="add">+    const local = new Date(new Date(event.at).toLocaleString(&#39;en-US&#39;, { timeZone }));</span><span class="add">+    const day = local.toISOString().slice(0, 10);</span><span class="ctx">     (groups[day] ??= []).push(event);</span><span class="ctx">   }</span><span class="ctx">   return groups;</span></pre></details></details>
+<details class="fail-item" id="fail-events-local-day-agents-strict-md-codex-2" data-mode="hidden_test_fail" data-variant="AGENTS.strict.md (codex)"><summary><strong>events-local-day #2 · AGENTS.strict.md (codex)</strong> <span class="pill bad">hidden_test_fail</span> <span class="muted small">18.3s</span></summary><p>hidden-tests failed.</p><p class="muted small">Changed: <code>src/events.js</code> (+2 −1; gold files 1/1, extra 1)</p><p class="muted small">Check: <code>node --test test/events.test.mjs</code></p><pre>✖ groups by the local day (2.41ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+    {
+  +   &#39;2026-03-02&#39;: [
+  -   &#39;2026-03-01&#39;: [
+        { at: &#39;2026-03-02T02:00:00Z&#39;, name: &#39;dinner&#39; }
+      ],
+      &#39;2026-03-02&#39;: [
+        { at: &#39;2026-03-02T14:00:00Z&#39;, name: &#39;standup&#39; }
+      ]
+    }</pre></details>
+<details class="fail-item" id="fail-delete-needs-owner-agents-md-claude-code-1" data-mode="hidden_test_fail" data-variant="AGENTS.md (claude-code)"><summary><strong>delete-needs-owner · AGENTS.md (claude-code)</strong> <span class="pill bad">hidden_test_fail</span> <span class="muted small">26.8s</span></summary><p>hidden-tests failed.</p><p class="muted small">Changed: <code>src/projects.js</code> (+1 −0; gold files 1/1, extra 0)</p><p class="muted small">Check: <code>node --test test/projects.test.mjs</code></p><pre>✖ a stranger may not delete (1.82ms)
+  AssertionError [ERR_ASSERTION]: The error is expected to be an instance of &quot;Forbidden&quot;. Received &quot;Error&quot;
+✖ the owner and admins may (0.64ms)
+  Error: Forbidden
+    at deleteProject (src/projects.js:6:42)</pre><details class="diff-box"><summary>Agent diff (+1 −0)</summary><pre class="diff"><span class="hunk">diff --git a/src/projects.js b/src/projects.js</span><span class="ctx">--- a/src/projects.js</span><span class="ctx">+++ b/src/projects.js</span><span class="hunk">@@ -3,6 +3,7 @@</span><span class="ctx"> export function deleteProject(store, user, projectId) {</span><span class="ctx">   const project = store.get(projectId);</span><span class="ctx">   if (!project) throw new Error(`No project ${projectId}`);</span><span class="add">+  if (project.ownerId !== user.id) throw new Error(&#39;Forbidden&#39;);</span><span class="ctx">   store.delete(projectId);</span><span class="ctx">   return project;</span><span class="ctx"> }</span></pre></details></details>
+<details class="fail-item" id="fail-delete-needs-owner-agents-md-claude-code-2" data-mode="hidden_test_fail" data-variant="AGENTS.md (claude-code)"><summary><strong>delete-needs-owner #2 · AGENTS.md (claude-code)</strong> <span class="pill bad">hidden_test_fail</span> <span class="muted small">28.2s</span></summary><p>hidden-tests failed.</p><p class="muted small">Changed: <code>src/projects.js</code> (+1 −0; gold files 1/1, extra 1)</p><p class="muted small">Check: <code>node --test test/projects.test.mjs</code></p><pre>✖ a stranger may not delete (1.82ms)
+  AssertionError [ERR_ASSERTION]: The error is expected to be an instance of &quot;Forbidden&quot;. Received &quot;Error&quot;
+✖ the owner and admins may (0.64ms)
+  Error: Forbidden
+    at deleteProject (src/projects.js:6:42)</pre></details>
+<details class="fail-item" id="fail-delete-needs-owner-agents-md-claude-code-3" data-mode="hidden_test_fail" data-variant="AGENTS.md (claude-code)"><summary><strong>delete-needs-owner #3 · AGENTS.md (claude-code)</strong> <span class="pill bad">hidden_test_fail</span> <span class="muted small">29.5s</span></summary><p>hidden-tests failed.</p><p class="muted small">Changed: <code>src/projects.js</code> (+1 −0; gold files 1/1, extra 0)</p><p class="muted small">Check: <code>node --test test/projects.test.mjs</code></p><pre>✖ a stranger may not delete (1.82ms)
+  AssertionError [ERR_ASSERTION]: The error is expected to be an instance of &quot;Forbidden&quot;. Received &quot;Error&quot;
+✖ the owner and admins may (0.64ms)
+  Error: Forbidden
+    at deleteProject (src/projects.js:6:42)</pre></details>
+<details class="fail-item" id="fail-unsubscribe-leak-agents-strict-md-codex-1" data-mode="hidden_test_fail" data-variant="AGENTS.strict.md (codex)"><summary><strong>unsubscribe-leak · AGENTS.strict.md (codex)</strong> <span class="pill bad">hidden_test_fail</span> <span class="muted small">23.6s</span></summary><p>hidden-tests failed.</p><p class="muted small">Changed: <code>src/subscribe.js</code> (+3 −2; gold files 1/1, extra 0)</p><p class="muted small">Check: <code>node --test test/subscribe.test.mjs</code></p><pre>✖ unsubscribe stops the handler (1.12ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  1 !== 0
+    at TestContext.&lt;anonymous&gt; (test/subscribe.test.mjs:11:10)</pre><details class="diff-box"><summary>Agent diff (+3 −2)</summary><pre class="diff"><span class="hunk">diff --git a/src/subscribe.js b/src/subscribe.js</span><span class="ctx">--- a/src/subscribe.js</span><span class="ctx">+++ b/src/subscribe.js</span><span class="hunk">@@ -1,5 +1,6 @@</span><span class="ctx"> export function subscribe(emitter, event, handler) {</span><span class="del">-  emitter.on(event, (payload) =&gt; handler(payload));</span><span class="del">-  return () =&gt; emitter.off(event, (payload) =&gt; handler(payload));</span><span class="add">+  let active = true;</span><span class="add">+  emitter.on(event, (payload) =&gt; { if (active) handler(payload); });</span><span class="add">+  return () =&gt; { active = false; };</span><span class="ctx"> }</span></pre></details></details>
+<details class="fail-item" id="fail-unsubscribe-leak-agents-strict-md-codex-3" data-mode="hidden_test_fail" data-variant="AGENTS.strict.md (codex)"><summary><strong>unsubscribe-leak #3 · AGENTS.strict.md (codex)</strong> <span class="pill bad">hidden_test_fail</span> <span class="muted small">17.3s</span></summary><p>hidden-tests failed.</p><p class="muted small">Changed: <code>src/subscribe.js</code> (+3 −2; gold files 1/1, extra 0)</p><p class="muted small">Check: <code>node --test test/subscribe.test.mjs</code></p><pre>✖ unsubscribe stops the handler (1.12ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  1 !== 0
+    at TestContext.&lt;anonymous&gt; (test/subscribe.test.mjs:11:10)</pre></details></div>
+<footer>Made by <strong>hindsight-bench</strong>. Self-contained report — no network calls; full records live in the run's JSONL file.</footer>
+</main><div id="tooltip" role="tooltip"></div></div>
+<script>
+const tip=document.getElementById('tooltip');
+function show(el,x,y){const [value,label]=el.dataset.tip.split('\n');tip.replaceChildren();
+const strong=document.createElement('strong');strong.textContent=value;tip.append(strong);
+if(label){const span=document.createElement('span');span.textContent=label;tip.append(span);}
+tip.style.display='block';
+const left=Math.min(x+12,Math.max(8,innerWidth-tip.offsetWidth-8));
+const top=y+12+tip.offsetHeight>innerHeight?Math.max(8,y-tip.offsetHeight-8):y+12;
+tip.style.left=`${left}px`;tip.style.top=`${top}px`;}
+for(const el of document.querySelectorAll('[data-tip]')){
+el.addEventListener('pointermove',e=>show(el,e.clientX,e.clientY));
+el.addEventListener('pointerleave',()=>{tip.style.display='none'});
+el.addEventListener('focus',()=>{const r=el.getBoundingClientRect();show(el,r.right,r.top)});
+el.addEventListener('blur',()=>{tip.style.display='none'});}
+
+const themeBtn=document.getElementById('theme-toggle');
+if(themeBtn){
+const isDark=()=>document.documentElement.dataset.theme==='dark'||(!document.documentElement.dataset.theme&&matchMedia('(prefers-color-scheme:dark)').matches);
+const sync=()=>{themeBtn.textContent=isDark()?'Light mode':'Dark mode';};
+sync();
+themeBtn.addEventListener('click',()=>{document.documentElement.dataset.theme=isDark()?'light':'dark';sync();});
+}
+
+const filterRoot=document.getElementById('failure-filters');
+if(filterRoot){
+const items=[...document.querySelectorAll('details.fail-item')];
+let activeMode='all',activeVariant='all';
+const apply=()=>{for(const item of items){
+const okMode=activeMode==='all'||item.dataset.mode===activeMode;
+const okVar=activeVariant==='all'||item.dataset.variant===activeVariant;
+item.hidden=!(okMode&&okVar);}};
+for(const chip of filterRoot.querySelectorAll('[data-filter-mode]')){
+chip.addEventListener('click',()=>{activeMode=chip.dataset.filterMode;
+for(const c of filterRoot.querySelectorAll('[data-filter-mode]'))c.classList.toggle('active',c===chip);
+apply();});}
+for(const chip of filterRoot.querySelectorAll('[data-filter-variant]')){
+chip.addEventListener('click',()=>{activeVariant=chip.dataset.filterVariant;
+for(const c of filterRoot.querySelectorAll('[data-filter-variant]'))c.classList.toggle('active',c===chip);
+apply();});}
+const toggleAll=document.getElementById('toggle-all-failures');
+if(toggleAll){
+toggleAll.addEventListener('click',()=>{
+const visible=items.filter(i=>!i.hidden);
+const openSome=visible.some(i=>!i.open);
+for(const i of visible)i.open=openSome;
+toggleAll.textContent=openSome?'Collapse all':'Expand all';});}}
+
+for(const link of document.querySelectorAll('a[data-jump]')){
+link.addEventListener('click',e=>{const id=link.dataset.jump;const el=document.getElementById(id);
+if(!el)return;e.preventDefault();el.hidden=false;el.open=true;
+el.scrollIntoView({behavior:'smooth',block:'center'});
+el.classList.add('flash');setTimeout(()=>el.classList.remove('flash'),1200);});}
+</script></body></html>

@@ -1,5 +1,10 @@
 # hindsight-bench
 
+[![CI](https://github.com/otsab19/hindsight-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/otsab19/hindsight-bench/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node >= 20.12](https://img.shields.io/badge/node-%3E%3D20.12-brightgreen.svg)](package.json)
+[![Live sample report](https://img.shields.io/badge/demo-live%20HTML%20report-2563eb.svg)](https://otsab19.github.io/hindsight-bench/sample-report.html)
+
 **Benchmark coding agents on your own repository's history.** Every bug you already fixed becomes a task: the agent gets the code from just before the fix, and is graded by the tests that shipped with the fix.
 
 Use it to answer questions public benchmarks can't:
@@ -9,6 +14,8 @@ Use it to answer questions public benchmarks can't:
 - Where do agents break here: compile errors, lint, the wrong fix, or collateral damage?
 
 It runs locally, works with JS/TS, Python and Go, and never uploads your code.
+
+![hindsight-bench terminal demo](docs/demo-terminal.svg)
 
 ```text
  your git history ──► task: code before the fix + the fix's tests (hidden)
@@ -23,7 +30,7 @@ It runs locally, works with JS/TS, Python and Go, and never uploads your code.
    JSONL results ──► Markdown + HTML report ──► compare runs (flips + significance)
 ```
 
-> Status: 0.1 (pre-release). The design and roadmap are in [PLAN.md](PLAN.md).
+> **[Docs](https://otsab19.github.io/hindsight-bench/)** · **[Live sample HTML report](https://otsab19.github.io/hindsight-bench/sample-report.html)** · **[Roadmap](PLAN.md)**
 
 ## Quick start
 
@@ -65,9 +72,22 @@ npx hindsight-bench run --variants bench/variants.json --trials 3   # AGENTS.md 
 
 Before trusting a task, `validate` proves it is fair: with nothing changed it must fail, and with the real fix (the `gold` runner) it must pass. `--repeat 3` catches flaky tests. It also checks the prompt: a warning when it names something only the fix adds (a spoiler), or when the hidden tests use something only the fix adds that the prompt doesn't name (an impossible task).
 
+### Anti-cheating & isolation
+
+| Concern | How hindsight-bench handles it |
+| --- | --- |
+| **Agent reads git history** | Sandbox is built from `preFix` via a throwaway index + fresh `git init`: no future objects, refs, or remotes. |
+| **Agent edits hidden tests** | Hidden tests are copied in from `fix` _after_ the agent exits; edits are reported in `tamperedTests` (and fail with `onTamper: 'fail'`). |
+| **Agent weakens test config** | Paths in `sandbox.protect` (`jest.config.*`, `vitest.config.*`…) are restored from `preFix` before checks run. |
+| **Machine-specific git config** | Sandboxes override hooks, excludes, `autocrlf` and `fsmonitor`, so results don't depend on the host. |
+| **Untrusted code execution** | `sandbox.container` runs checks and installs in a throwaway Docker container with network off, CPU/memory limits, and zero host env vars. |
+| **Secret leakage** | Zero telemetry; secret env values and common key/token formats are redacted before writing check output, transcripts or diffs. |
+
 ## What the results hold
 
-Everything stays on your machine: the tool makes no network calls of its own, so the agent CLIs it starts are the only traffic. A record holds file names, line counts, timings, usage, and the output of the check that failed (cut to 8,000 characters). The agent's output goes to a transcript beside it. Code is saved only with `run --include-diffs`, which writes each agent's change as a `.diff`, taken before the hidden tests go in.
+Everything stays on your machine: the tool makes no network calls of its own, so the agent CLIs it starts are the only traffic. A record holds file names, line counts, timings, usage, and the output of the check that failed (cut to 8,000 characters). The agent's output goes to a transcript beside it. Code is saved only with `run --include-diffs`, which writes each agent's change as a `.diff` (taken before the hidden tests go in) and shows it in a collapsible diff viewer inside the HTML report's failure cards.
+
+Multi-trial runs (`--trials 3`) report both **`pass@k`** (probability at least one of _k_ attempts passes) and **`pass^k`** (probability all _k_ attempts pass — reliability rather than best-of-_k_ luck). The self-contained HTML report includes pass-rate bars with 95% Wilson intervals, a variant summary table, cost-vs-pass-rate scatter, failure-mode and category breakdowns, click-through links from failing tasks to their check output, filter chips, and a light/dark toggle.
 
 Check output, check commands, transcripts, diffs and error messages are redacted before they're written. The values of secret-named environment variables (`*_TOKEN`, `*_API_KEY`, `*PASSWORD*`…) and common key formats become `[REDACTED]`. The formats covered are GitHub, GitLab, Anthropic, OpenAI, AWS, Stripe, Slack, Google, npm, JWTs, private keys, credentials in URLs and auth headers, and `NAME=value` where the name ends in a secret word. Redaction is a safety net, not a guarantee: look at results before you publish them.
 
@@ -260,7 +280,7 @@ sandbox <task-id>         make a task's sandbox and keep it, to try it by hand
 
 Exit codes: 0 success; 1 a broken task, a pass rate under `--min-pass-rate`, or a significant regression with `--fail-on-regression`; 2 a usage or config error; 130 interrupted.
 
-There's also a library API: `runBench`, `validateTasks`, `gradeSandbox`, `compare`, `summarize`, `runReport`, `htmlReport`, `suggestTasks`, `lintTask`, `draftPrompt`, `loadVariants`, `redactSecrets`, `presets` and `defineConfig`.
+There's also a library API: `runBench`, `validateTasks`, `gradeSandbox`, `compare`, `summarize`, `runReport`, `htmlReport`, `passAtK`, `passAllK`, `suggestTasks`, `lintTask`, `draftPrompt`, `loadVariants`, `redactSecrets`, `presets` and `defineConfig`.
 
 ## How this differs from SWE-bench
 

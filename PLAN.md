@@ -295,12 +295,12 @@ The **demo repo** makes this a showcase. It's a small but real TypeScript projec
 | **0.6: Isolation** | Docker sandbox mode, network policy, resource limits                                                                                                   | Docker runs the demo suite with the network off                                           |
 | **1.0**            | Stable config and task schema, aider and gemini-cli adapters, docs complete, semantic versioning                                                       | Two outside repos use it without code changes                                             |
 
-**Where it stands (2026-12-05).** Done: 0.1–0.4 in full. From 0.5, the HTML report and the GitHub Action (`action/`, tested against a fake `gh`). 0.6 is done: `sandbox.container`, with CI validating the demo in `node:22-alpine` with the network off. The demo repo from section 13 (`examples/demo/create.mjs`, validated in CI) is done too, as are the smaller items from sections 9–11: `--concurrency`, `--include-diffs`, secret redaction, a bootstrap interval for the cost change, and `task add --draft-prompt`. Still open:
+**Where it stands (2026-12-05).** Done: 0.1–0.4 in full, plus 0.5's HTML report (with category breakdown, filter chips, click-through links, inline diffs and theme toggle), GitHub Action (`action/`, tested against a fake `gh`), docs site with a live sample report (`docs/` + Pages workflow) and README terminal visual. 0.6 is done: `sandbox.container`, with CI validating the demo in `node:22-alpine` with the network off. The demo repo (`examples/demo/create.mjs`, validated in CI) and `pass^k` consistency metric are done too, as are `--concurrency`, `--include-diffs`, secret redaction, a bootstrap interval for the cost change, and `task add --draft-prompt`. Still open:
 
 - 0.1's "done when": run the origin repo's 15 tasks through the package and match the prototype (section 15; needs the private repo).
-- 0.5: docs site with a live sample report, README demo GIF, and the Action commenting on a real PR. All three need the repository on GitHub (now `otsab19/hindsight-bench`).
+- 0.5: enable GitHub Pages on `otsab19/hindsight-bench` to publish `docs/`, and run the Action on a sample PR.
 - 1.0: aider and gemini-cli adapters (the `command` runner covers them meanwhile; adapters need recorded output from the real CLIs, which aren't installed here), then a schema freeze.
-- Publishing: npm, a tagged release, and the portfolio checklist in section 16 (the case study needs real runs on a real repository).
+- Publishing: npm, a tagged release, and the portfolio case study in section 16 (needs real runs on a real repository).
 
 ## 15. Moving the origin project onto the package
 
@@ -311,11 +311,11 @@ The **demo repo** makes this a showcase. It's a small but real TypeScript projec
 
 ## 16. Portfolio checklist
 
-- [ ] README opens with the problem in one sentence, then a GIF: `validate` → `run` → HTML report.
-- [ ] An "How it works" diagram (section 4) and an "Anti-cheating" section; those are what reviewers ask about.
+- [x] README opens with the problem in one sentence, then a terminal visual: `validate` → `run` → HTML report.
+- [x] A "How it works" diagram (section 4) and an "Anti-cheating" table; those are what reviewers ask about.
 - [ ] A **case study** in the docs, anonymised: "15 real bugs from a production Next.js app: what changed when the AGENTS.md rules were tightened". It covers pass rate, cost per solved task, and the failure modes that moved. Numbers come only from real runs.
-- [ ] A live sample report on GitHub Pages.
-- [ ] Badges: CI (macOS and Linux), npm version, coverage, license.
+- [x] A live sample report and docs site (`docs/` + `.github/workflows/pages.yml`, ready for GitHub Pages).
+- [x] Badges: CI (macOS and Linux), license, Node, live sample report.
 - [ ] Clean history: conventional commits, changesets, tagged releases.
 - [ ] A short write-up (blog or LinkedIn): "Your AGENTS.md is a hypothesis. Test it."
 

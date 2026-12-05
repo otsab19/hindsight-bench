@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>hindsight-bench — SWE-bench for your own repository</title>
+  <meta name="description" content="Benchmark coding agents on your own repository's git history: replay past bug fixes, grade with the hidden tests that shipped with them, and measure whether AGENTS.md actually helps.">
+  <style>
+    :root {
+      color-scheme: light;
+      --page: #f6f7f9;
+      --surface-1: #ffffff;
+      --surface-2: #eef1f6;
+      --text-primary: #14171c;
+      --text-secondary: #5b6472;
+      --border: rgba(16, 24, 40, .10);
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --good: #15803d;
+      --good-bg: rgba(21, 128, 61, .11);
+      --code-bg: #0d1117;
+      --code-fg: #e6edf3;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:where(:not([data-theme="light"])) {
+        color-scheme: dark;
+        --page: #0c0f14;
+        --surface-1: #141923;
+        --surface-2: #1b2230;
+        --text-primary: #eef2f7;
+        --text-secondary: #98a4b7;
+        --border: rgba(255, 255, 255, .10);
+        --accent: #60a5fa;
+        --accent-hover: #93c5fd;
+        --good: #4ade80;
+        --good-bg: rgba(74, 222, 128, .14);
+        --code-bg: #080b10;
+        --code-fg: #e6edf3;
+      }
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --page: #0c0f14;
+      --surface-1: #141923;
+      --surface-2: #1b2230;
+      --text-primary: #eef2f7;
+      --text-secondary: #98a4b7;
+      --border: rgba(255, 255, 255, .10);
+      --accent: #60a5fa;
+      --accent-hover: #93c5fd;
+      --good: #4ade80;
+      --good-bg: rgba(74, 222, 128, .14);
+      --code-bg: #080b10;
+      --code-fg: #e6edf3;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--text-primary);
+      font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+    nav {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; padding: 20px 0; border-bottom: 1px solid var(--border);
+    }
+    .brand { font-weight: 700; font-size: 16px; color: var(--text-primary); letter-spacing: -.01em; }
+    .nav-links { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; font-size: 14px; }
+    .nav-links a { color: var(--text-secondary); }
+    .nav-links a:hover { color: var(--text-primary); text-decoration: none; }
+    .theme-btn {
+      appearance: none; background: var(--surface-1); color: var(--text-secondary);
+      border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px;
+      font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+    .theme-btn:hover { color: var(--text-primary); background: var(--surface-2); }
+    .hero { padding: 52px 0 36px; }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px;
+      border-radius: 999px; background: var(--good-bg); color: var(--good);
+      font-size: 12px; font-weight: 600; margin-bottom: 16px;
+    }
+    h1 { font-size: clamp(30px, 4.5vw, 44px); line-height: 1.12; letter-spacing: -.03em; margin: 0 0 16px; max-width: 780px; }
+    .lead { font-size: 18px; color: var(--text-secondary); max-width: 680px; margin: 0 0 28px; }
+    .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 36px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px;
+      border-radius: 9px; font-weight: 600; font-size: 14px; border: 1px solid var(--border);
+    }
+    .btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+    .btn.primary:hover { background: var(--accent-hover); text-decoration: none; }
+    .btn.secondary { background: var(--surface-1); color: var(--text-primary); }
+    .btn.secondary:hover { background: var(--surface-2); text-decoration: none; }
+    .terminal-frame {
+      border-radius: 12px; overflow: hidden; box-shadow: 0 16px 40px rgba(0, 0, 0, .18);
+      background: #0d1117; max-width: 820px;
+    }
+    .terminal-frame img { display: block; width: 100%; height: auto; }
+    section { padding: 36px 0; border-top: 1px solid var(--border); }
+    h2 { font-size: 22px; letter-spacing: -.02em; margin: 0 0 10px; }
+    h3 { font-size: 15px; margin: 0 0 6px; }
+    .sec-lead { color: var(--text-secondary); margin: 0 0 22px; max-width: 700px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 10px; padding: 18px 20px;
+    }
+    .step-num {
+      display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+      background: var(--surface-2); color: var(--accent); font-weight: 700; font-size: 12px;
+      margin-bottom: 10px;
+    }
+    .card p { margin: 0; color: var(--text-secondary); font-size: 14px; }
+    .code-block { position: relative; margin: 14px 0; }
+    pre {
+      margin: 0; background: var(--code-bg); color: var(--code-fg);
+      border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+      font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      border: 1px solid rgba(255, 255, 255, .08);
+    }
+    .copy-btn {
+      position: absolute; top: 10px; right: 10px; appearance: none;
+      background: rgba(255, 255, 255, .10); color: #e6edf3; border: 0;
+      border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer;
+    }
+    .copy-btn:hover { background: rgba(255, 255, 255, .20); }
+    code {
+      font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: var(--surface-2); padding: 1px 5px; border-radius: 4px;
+    }
+    pre code { background: none; padding: 0; font-size: inherit; }
+    table { border-collapse: collapse; width: 100%; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: top; font-size: 14px; }
+    th { color: var(--text-secondary); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; background: var(--surface-2); }
+    tbody tr:last-child td { border-bottom: 0; }
+    .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+    .callout {
+      background: var(--surface-1); border: 1px solid var(--border); border-left: 3px solid var(--accent);
+      border-radius: 10px; padding: 16px 20px; margin-top: 16px;
+    }
+    footer {
+      padding: 28px 0 44px; border-top: 1px solid var(--border);
+      color: var(--text-secondary); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="./">hindsight-bench</a>
+      <div class="nav-links">
+        <a href="#how-it-works">How it works</a>
+        <a href="#integrity">Anti-cheating</a>
+        <a href="#quickstart">Quick start</a>
+        <a href="#ci">CI Action</a>
+        <a href="./sample-report.html">Sample report</a>
+        <a href="https://github.com/otsab19/hindsight-bench">GitHub</a>
+        <button type="button" class="theme-btn" id="theme-toggle">Dark mode</button>
+      </div>
+    </nav>
+
+    <div class="hero">
+      <div class="eyebrow">Local &amp; private · JS/TS, Python &amp; Go · MIT</div>
+      <h1>SWE-bench for your own repository.</h1>
+      <p class="lead">
+        Replay real bug fixes from your git history, grade coding agents with the hidden tests that shipped with them,
+        and measure whether your <code>AGENTS.md</code> actually lowers the failure rate.
+      </p>
+      <div class="cta">
+        <a class="btn primary" href="./sample-report.html">Open live sample report →</a>
+        <a class="btn secondary" href="#quickstart">Try the 6-bug demo</a>
+        <a class="btn secondary" href="https://github.com/otsab19/hindsight-bench">View on GitHub</a>
+      </div>
+      <div class="terminal-frame">
+        <img src="./demo-terminal.svg" alt="Terminal output running hindsight validate and hindsight run across variants">
+      </div>
+    </div>
+
+    <section id="how-it-works">
+      <h2>How a trial works</h2>
+      <p class="sec-lead">
+        Every bug you already fixed is ground truth: the code just before the fix is the starting state,
+        and the regression test that shipped with the fix grades any agent cleanly.
+      </p>
+      <div class="cards">
+        <div class="card">
+          <div class="step-num">1</div>
+          <h3>Isolated sandbox</h3>
+          <p>Exports files from <code>preFix</code> into a fresh git repo with one baseline commit. No future history, no remotes, copy-on-write dependencies.</p>
+        </div>
+        <div class="card">
+          <div class="step-num">2</div>
+          <h3>Any coding agent</h3>
+          <p>Runs Claude Code, Codex, or any CLI command with your task prompt and optional variant rules file (<code>AGENTS.md</code>, <code>CLAUDE.md</code>, …).</p>
+        </div>
+        <div class="card">
+          <div class="step-num">3</div>
+          <h3>Hidden tests &amp; checks</h3>
+          <p>Copies the fix's tests in <em>after</em> the agent finishes, restores protected configs, and runs your checks (typecheck → lint → tests → regression).</p>
+        </div>
+        <div class="card">
+          <div class="step-num">4</div>
+          <h3>Trustworthy stats</h3>
+          <p>Writes JSONL per attempt, Wilson 95% intervals, <code>pass@k</code> and <code>pass^k</code>, exact McNemar tests, paired-bootstrap cost ratios, and an HTML report.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="integrity">
+      <h2>Anti-cheating &amp; isolation</h2>
+      <p class="sec-lead">A benchmark is worth exactly as much as its isolation. Every invariant is covered by end-to-end tests.</p>
+      <table>
+        <thead>
+          <tr><th>Concern</th><th>How hindsight-bench handles it</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Agent peeks at git history</strong></td>
+            <td>Sandbox is built from <code>preFix</code> via a throwaway index and fresh <code>git init</code>: zero future objects, refs, or remotes.</td>
+          </tr>
+          <tr>
+            <td><strong>Agent edits hidden tests</strong></td>
+            <td>Hidden tests are overlaid from <code>fix</code> after the agent exits. Any edit is flagged in <code>tamperedTests</code> (and fails immediately with <code>onTamper: 'fail'</code>).</td>
+          </tr>
+          <tr>
+            <td><strong>Agent weakens test config</strong></td>
+            <td>Files in <code>sandbox.protect</code> (e.g. <code>jest.config.*</code>, <code>vitest.config.*</code>) are restored from <code>preFix</code> before grading.</td>
+          </tr>
+          <tr>
+            <td><strong>Unfair or flaky tasks</strong></td>
+            <td><code>validate</code> proves unchanged code fails (<code>noop</code>) and the real fix passes (<code>gold</code>), flags spoilers and missing contracts, and marks flaky tasks with <code>--repeat</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Untrusted code execution</strong></td>
+            <td><code>sandbox.container</code> runs checks and dependency installs inside a throwaway Docker container with network off, CPU/memory caps, and zero host env vars.</td>
+          </tr>
+          <tr>
+            <td><strong>Secrets &amp; privacy</strong></td>
+            <td>Zero telemetry or network calls of its own. Secret env values and common token/key patterns are redacted before writing check output, transcripts, or diffs.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="quickstart">
+      <h2>Quick start</h2>
+      <div class="two-col">
+        <div>
+          <h3>On your own repository</h3>
+          <div class="code-block">
+            <button type="button" class="copy-btn">Copy</button>
+            <pre><code>npx hindsight-bench init
+npx hindsight-bench task suggest
+npx hindsight-bench task add &lt;fix-commit&gt; --draft-prompt
+npx hindsight-bench validate --repeat 3
+npx hindsight-bench run --runner claude-code --model sonnet --trials 3
+npx hindsight-bench run --variants bench/variants.json --trials 3</code></pre>
+          </div>
+        </div>
+        <div>
+          <h3>Try the 6-bug demo in 30 seconds</h3>
+          <div class="code-block">
+            <button type="button" class="copy-btn">Copy</button>
+            <pre><code>git clone https://github.com/otsab19/hindsight-bench.git
+cd hindsight-bench &amp;&amp; npm install &amp;&amp; npm run build
+node examples/demo/create.mjs /tmp/hindsight-demo
+cd /tmp/hindsight-demo
+npx hindsight-bench validate
+npx hindsight-bench run --runner gold</code></pre>
+          </div>
+        </div>
+      </div>
+      <div class="callout">
+        <strong>Writing spoiler-free prompts:</strong> Describe the bug the way a teammate would report it, and name any public API that the hidden tests expect.
+        Never describe the implementation. <code>validate</code> and <code>task add --draft-prompt</code> automatically check for both spoilers and missing contracts.
+      </div>
+    </section>
+
+    <section id="ci">
+      <h2>Test <code>AGENTS.md</code> changes on every PR</h2>
+      <p class="sec-lead">
+        The included GitHub Action benchmarks the base branch's rules against the pull request's rules in one run,
+        comments the statistical comparison on the PR, uploads the HTML report, and fails on a significant regression.
+      </p>
+      <div class="code-block">
+        <button type="button" class="copy-btn">Copy</button>
+        <pre><code>name: Rules check
+on:
+  pull_request:
+    paths: [AGENTS.md]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm install -g @anthropic-ai/claude-code
+      - uses: otsab19/hindsight-bench/action@main
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        with:
+          runner: claude-code
+          model: sonnet
+          limit: 10
+          trials: 2
+          concurrency: 2</code></pre>
+      </div>
+    </section>
+
+    <footer>
+      <span><strong>hindsight-bench</strong> · MIT License · Node ≥ 20.12</span>
+      <span>
+        <a href="./sample-report.html">Live sample report</a> ·
+        <a href="https://github.com/otsab19/hindsight-bench">GitHub</a> ·
+        <a href="https://github.com/otsab19/hindsight-bench/blob/main/PLAN.md">Roadmap</a>
+      </span>
+    </footer>
+  </div>
+  <script>
+    const btn = document.getElementById('theme-toggle');
+    const isDark = () =>
+      document.documentElement.dataset.theme === 'dark' ||
+      (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme:dark)').matches);
+    const sync = () => { btn.textContent = isDark() ? 'Light mode' : 'Dark mode'; };
+    sync();
+    btn.addEventListener('click', () => {
+      document.documentElement.dataset.theme = isDark() ? 'light' : 'dark';
+      sync();
+    });
+    for (const copy of document.querySelectorAll('.copy-btn')) {
+      copy.addEventListener('click', async () => {
+        const text = copy.parentElement.querySelector('code').textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          copy.textContent = 'Copied';
+          setTimeout(() => { copy.textContent = 'Copy'; }, 1400);
+        } catch {}
+      });
+    }
+  </script>
+</body>
+</html>
