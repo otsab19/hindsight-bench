@@ -10,6 +10,24 @@
       "type": "number",
       "const": 1
     },
+    "suite": {
+      "description": "Name and version of this task set; recorded in manifests so compare refuses mixed suites.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
     "tasks": {
       "type": "array",
       "items": {
@@ -46,6 +64,18 @@
             },
             "description": "Test files from the fix commit, copied in after the agent finishes."
           },
+          "hiddenTestOverrides": {
+            "description": "Local test files (relative to the tasks file) copied over the sandbox after hiddenTests, to loosen or strengthen a test without rewriting history.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
           "regressionTests": {
             "default": [],
             "description": "Existing tests that must keep passing.",
@@ -78,6 +108,14 @@
             "description": "The agent's time limit for this task.",
             "type": "number",
             "exclusiveMinimum": 0
+          },
+          "split": {
+            "description": "Use dev to tune prompts/rules and holdout to report unbiased comparisons.",
+            "type": "string",
+            "enum": [
+              "dev",
+              "holdout"
+            ]
           },
           "tags": {
             "default": [],

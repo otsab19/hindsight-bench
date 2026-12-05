@@ -3,7 +3,9 @@ import path from 'node:path';
 import type { ResolvedConfig } from '../config/load.js';
 import type { RunnerResult } from '../runners/types.js';
 import { execInContainer } from '../sandbox/container.js';
+import { SetupError } from '../sandbox/errors.js';
 import { changedSinceBaseline, diffStats, patchSinceBaseline, readFileAt } from '../sandbox/git.js';
+import { resolveOverridePath } from '../tasks/load.js';
 import type { Task } from '../tasks/schema.js';
 import { execShell } from '../util/exec.js';
 import { matchesAny } from '../util/glob.js';
@@ -113,6 +115,13 @@ export async function gradeSandbox({
   }
   for (const file of task.hiddenTests) {
     writeFileAt(sandboxDir, file, readFileAt(config.repoDir, task.fix, file));
+  }
+  for (const [target, source] of Object.entries(task.hiddenTestOverrides ?? {})) {
+    const resolved = resolveOverridePath(config, source);
+    if (!fs.existsSync(resolved)) {
+      throw new SetupError(`hiddenTestOverrides: file not found (${source} → ${resolved})`);
+    }
+    writeFileAt(sandboxDir, target, fs.readFileSync(resolved));
   }
 
   const codeChanged = changedFiles.filter(

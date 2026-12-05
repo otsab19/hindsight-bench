@@ -49,7 +49,7 @@ npx hindsight-bench run --runner claude-code --model sonnet --trials 3 \
 
 Ctrl-C stops the agent too, and removes the unfinished attempt's sandbox; finished attempts are already in the JSONL.
 
-`--concurrency 3` runs three tasks at once (and so at most three agents); one task's variants and trials still run one after another, under the same conditions. Use it when your checks don't share a fixed port, a database or a cache folder, and expect noisier timings. The manifest records it.
+`--concurrency 3` runs three tasks at once (and so at most three agents); one task's variants and trials still run one after another, under the same conditions. Grading stays serialized by default (`--grade-concurrency 1`) so parallel test suites don't starve each other into check timeouts that look like agent failures. Pass `--resume bench/results/<run>.jsonl` to finish an interrupted run without repeating completed attempts — it refuses if any task, prompt, rules file, or check setting changed.
 
 ### Try it on the demo
 
@@ -79,7 +79,8 @@ Before trusting a task, `validate` proves it is fair: with nothing changed it mu
 | **Agent reads git history** | Sandbox is built from `preFix` via a throwaway index + fresh `git init`: no future objects, refs, or remotes. |
 | **Agent edits hidden tests** | Hidden tests are copied in from `fix` _after_ the agent exits; edits are reported in `tamperedTests` (and fail with `onTamper: 'fail'`). |
 | **Agent weakens test config** | Paths in `sandbox.protect` (`jest.config.*`, `vitest.config.*`…) are restored from `preFix` before checks run. |
-| **Machine-specific git config** | Sandboxes override hooks, excludes, `autocrlf` and `fsmonitor`, so results don't depend on the host. |
+| **Machine-specific git & locale** | Sandboxes override hooks, excludes, `autocrlf` and `fsmonitor`; test presets pin `TZ=UTC` and `LANG=en_US.UTF-8` so host locale can't fail date tests. |
+| **Comparing apples to oranges** | Every attempt records a `taskHash` (prompt, commits, hidden tests, overrides, checks, env) and `timeoutSec`; `compare` refuses mismatched runs unless `--allow-changes` is passed (and flags it at the top of the report). |
 | **Untrusted code execution** | `sandbox.container` runs checks and installs in a throwaway Docker container with network off, CPU/memory limits, and zero host env vars. |
 | **Secret leakage** | Zero telemetry; secret env values and common key/token formats are redacted before writing check output, transcripts or diffs. |
 
@@ -141,25 +142,38 @@ Test presets take `{ tests: 'regression' }`, `args`, `matrix` and `timeoutSec`. 
 {
   "$schema": "https://unpkg.com/hindsight-bench/schema/tasks.schema.json",
   "version": 1,
+  "suite": { "name": "core", "version": "1.0" },
   "tasks": [
     {
       "id": "cents-rounding",
       "title": "Prices lose a cent",
       "category": "numeric",
+      "split": "holdout",
       "preFix": "a1b2c3d",
       "fix": "e4f5a6b",
       "hiddenTests": ["tests/test_money.py"],
+      "hiddenTestOverrides": { "tests/test_money.py": "overrides/test_money.py" },
       "prompt": "cents(\"0.29\") returns 28; it must return 29."
     }
   ]
 }
 ```
 
-**Writing a good prompt.** Describe the problem the way a teammate would report it, and name the public API involved. Never describe the fix. If the hidden tests import something the fix added, the prompt must name that contract, or the task is impossible rather than hard. `validate` and `task add --prompt` warn about both.
+**Writing a good prompt.** Describe the problem the way a teammate would report it, and name the public API involved. Never describe the fix. If the hidden tests import something the fix added, the prompt must name that contract, or the task is impossible rather than hard. `validate` and `hindsight task lint` warn about spoilers, missing contracts, and over-strict hidden tests (`exact-text`, e.g. asserting exact log prose or strict `undefined` not stated in the prompt — loosen those with `hiddenTestOverrides` without rewriting git history).
 
 `task add <fix> --draft-prompt` has an agent draft the prompt (`--runner`, default `claude-code`; `--model`). It works in an empty folder and sees the commit message, the hidden tests and the names the tests need, never the fix's code. The draft is checked for spoilers like any prompt; read it before you validate.
 
-`task suggest` lists main-line commits that look like fixes (`fix`, `bug`, `closes #12`…) and change both test files and code, smallest first: small, focused fixes make the fairest tasks. `--since 6.months`, `--limit`, and `--any-message` for commits whose message doesn't say "fix".
+`task suggest` lists main-line commits that look like fixes (`fix`, `bug`, `closes #12`…) and change both test files and code, smallest first: small, focused fixes make the fairest tasks. `--since 6.months`, `--since-last-run` (commits newer than your last run), `--limit`, and `--any-message` for commits whose message doesn't say "fix".
+
+### Measuring a rules change honestly
+
+It is surprisingly easy to fool yourself when tuning `AGENTS.md`:
+
+- **Freeze the suite.** Set `suite: { name, version }` in `bench/tasks.json`. Every trial records `taskHash`, `timeoutSec`, and `checksEnv`, and `compare` refuses to compare runs where any of those drifted (pass `--allow-changes` only when you mean to, and the report marks the override at the top).
+- **Never merge partial re-runs.** Use `run --resume <run.jsonl>` to finish an interrupted run; it verifies every fingerprint matches first. If you edit a prompt or rules file, start a fresh run.
+- **Don't feed hidden-test details back into prompts.** Run `hindsight task lint --since <baseline.jsonl>` to catch prompts edited after a failure with words lifted from the fix or tests.
+- **Tune on `dev`, report on `holdout`.** Mark tasks `"split": "dev"` or `"split": "holdout"`. Reports show both splits apart, and `compare` judges rules changes on `holdout` only by default (`--split all` overrides). Run `hindsight task lint --rules AGENTS.md` to catch rules that mention identifiers only a task's fix adds.
+- **Run 3+ trials and keep grading serial.** Single attempts are noisy; `--trials 3` gives `pass@k`, `pass^k`, and tighter intervals. Keep `--grade-concurrency 1` while running agents concurrently so test suites don't time out competing for CPU.
 
 ## Comparing variants
 
@@ -266,21 +280,22 @@ runners: {
 
 ```text
 init                      starter config, tasks file and .gitignore rule
-task suggest              past fixes that would make good tasks (--since, --limit, --any-message)
+task suggest              past fixes that would make good tasks (--since, --since-last-run, --limit, --any-message)
 task add <fix-commit>     a task from a fix commit (--tests, --id, --title, --category, --prompt, --draft-prompt)
+task lint                 check prompts, over-strict tests, post-failure edits (--since) and rules leaks (--rules)
 validate                  noop must fail, gold must pass; prompt warnings (--repeat n, --mark-flaky, --concurrency n)
-run --runner <name>       --model --rules --trials --concurrency --tasks --limit --timeout-sec --max-budget-usd
-                          --arg (extra agent args) --compare <base.jsonl> --min-pass-rate (CI) --keep-sandboxes
-                          --include-diffs (save each agent's change) --results-dir <dir>
+run --runner <name>       --model --rules --trials --concurrency --grade-concurrency --tasks --limit --timeout-sec
+                          --max-budget-usd --arg (extra agent args) --resume <run.jsonl> --compare <base.jsonl>
+                          --allow-changes --split --min-pass-rate (CI) --keep-sandboxes --include-diffs --results-dir
 run --variants <file>     several variants on the same tasks, in one run
-compare <base> <next>     flips, deltas, significance (--fail-on-regression); or one variants run
-report <run.jsonl>        Markdown report, or --html (--compare, --out)
+compare <base> <next>     flips, deltas, significance (--fail-on-regression, --allow-changes, --split); or one variants run
+report <run.jsonl>        Markdown report, or --html (--compare, --allow-changes, --out)
 sandbox <task-id>         make a task's sandbox and keep it, to try it by hand
 ```
 
-Exit codes: 0 success; 1 a broken task, a pass rate under `--min-pass-rate`, or a significant regression with `--fail-on-regression`; 2 a usage or config error; 130 interrupted.
+Exit codes: 0 success; 1 a broken task, a pass rate under `--min-pass-rate`, or a significant regression with `--fail-on-regression`; 2 a usage, config or comparability error; 130 interrupted.
 
-There's also a library API: `runBench`, `validateTasks`, `gradeSandbox`, `compare`, `summarize`, `runReport`, `htmlReport`, `passAtK`, `passAllK`, `suggestTasks`, `lintTask`, `draftPrompt`, `loadVariants`, `redactSecrets`, `presets` and `defineConfig`.
+There's also a library API: `runBench`, `validateTasks`, `gradeSandbox`, `compare`, `checkComparability`, `summarize`, `runReport`, `htmlReport`, `passAtK`, `passAllK`, `suggestTasks`, `lintTask`, `lintPromptDrift`, `lintRulesFile`, `taskFingerprint`, `loadTasksFile`, `draftPrompt`, `loadVariants`, `redactSecrets`, `DEFAULT_CHECK_ENV`, `presets` and `defineConfig`.
 
 ## How this differs from SWE-bench
 

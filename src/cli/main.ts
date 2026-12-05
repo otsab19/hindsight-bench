@@ -3,17 +3,28 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { ConfigError, loadConfig } from '../config/load.js';
 import { initProject } from '../init.js';
+import {
+  COMPARABILITY_FIELDS,
+  type ComparabilityField,
+  checkComparability,
+} from '../report/comparability.js';
 import { type HtmlReportOptions, htmlReport } from '../report/html.js';
 import { compareSection, pct, runReport, seconds, usd } from '../report/markdown.js';
-import { compare, splitByVariant, summarize } from '../report/summary.js';
-import { ResultsError, readRecords, type TrialRecord } from '../results/store.js';
+import {
+  compare,
+  filterBySplit,
+  hasHoldoutTasks,
+  splitByVariant,
+  summarize,
+} from '../report/summary.js';
+import { ResultsError, readManifest, readRecords, type TrialRecord } from '../results/store.js';
 import { runBench, type Variant, variantName } from '../run.js';
 import { removeLiveContainers } from '../sandbox/container.js';
 import { createSandbox, removeLiveSandboxes, SetupError } from '../sandbox/index.js';
 import { addTask, assertNewTaskId, draftTask } from '../tasks/add.js';
 import { DRAFT_FILE, draftPrompt } from '../tasks/draft.js';
-import { lintTask } from '../tasks/lint.js';
-import { loadTasks, saveTasks, selectTasks, TasksError } from '../tasks/load.js';
+import { lintPromptDrift, lintRulesFile, lintTask } from '../tasks/lint.js';
+import { loadTasks, loadTasksFile, saveTasks, selectTasks, TasksError } from '../tasks/load.js';
 import { TaskSchema } from '../tasks/schema.js';
 import { suggestTasks } from '../tasks/suggest.js';
 import { killRunningProcesses } from '../util/exec.js';
@@ -37,6 +48,7 @@ Commands
   init                      Write a starter config (JS/TS, Python or Go), tasks file and .gitignore rule
   task add <fix-commit>     Draft a task from a commit that fixed a bug (with its tests)
   task suggest              List past commits that would make good tasks
+  task lint                 Check prompts, hidden tests, post-failure edits, and rules files for leaks
   validate                  Check tasks are fair: unchanged code fails, the real fix passes
   run --runner <name>       Run an agent on the tasks and grade it
   compare <base> <next>     Compare two runs (.jsonl): flips, significance, cost
@@ -54,14 +66,18 @@ run
   --model <model>           Passed to the agent CLI
   --rules <file>            Put this rules file (AGENTS.md…) in every sandbox
   --variants <file>         Several variants (JSON list) on the same tasks, in one run
-  --trials <n>              Attempts per task (default 1); 3+ gives pass@k
+  --trials <n>              Attempts per task (default 1); 3+ gives pass@k and pass^k
   --concurrency <n>         Tasks run at once (default 1); checks mustn't share ports or databases
+  --grade-concurrency <n>   Sandboxes graded at once (default 1); keeps parallel checks from timing out
   --timeout-sec <n>         Agent time limit per attempt (default 600)
   --max-budget-usd <n>      Per-attempt budget (claude-code)
   --arg <value>             Extra argument for the agent CLI (repeatable)
   --run-id <id>             Result file name (default: time + variant)
+  --resume <run.jsonl>      Resume an unfinished run; refuses if any task or setup changed
   --results-dir <dir>       Where results go (default: the config's results folder)
   --compare <base.jsonl>    Add a comparison with an earlier run to the report
+  --allow-changes <fields>  Allow comparability differences (suite,taskHash,timeout,env,concurrency)
+  --split <all|dev|holdout> Split used for --compare (default: holdout when present, else all)
   --min-pass-rate <0..1>    Exit 1 when the pass rate is lower (for CI)
   --keep-sandboxes          Keep each sandbox, to look at what the agent did
   --include-diffs           Save each agent's change as a .diff beside its transcript
@@ -79,16 +95,24 @@ task add <fix-commit>
 
 task suggest
   --since <date>            Only commits since then ("6.months", "2026-01-01")
+  --since-last-run          Only commits since the latest run's timestamp
   --limit <n>               How many to list (default 20)
   --any-message             Also commits whose message doesn't sound like a fix
+
+task lint
+  --since <run.jsonl>       Flag tasks whose prompt changed after failing in that run
+  --rules <file>            Flag rules that name identifiers only a task's fix introduces
 
 report <run>
   --html                    A self-contained HTML page instead of Markdown
   --compare <base.jsonl>    Add a comparison with an earlier run
+  --allow-changes <fields>  Allow comparability differences when using --compare
   --out <file>              Write to a file (.html implies --html)
 
 compare <base> <next>
   --fail-on-regression      Exit 1 when the next run is significantly worse
+  --allow-changes <fields>  Allow comparability differences (suite,taskHash,timeout,env,concurrency)
+  --split <all|dev|holdout> Which split to compare (default: holdout when present, else all)
 `;
 
 const list = (value: string | undefined) =>
@@ -115,6 +139,66 @@ const positiveInteger = (value: string | undefined, name: string) => {
 
 class UsageError extends Error {
   override name = 'UsageError';
+}
+
+function parseAllowChanges(value: string | undefined): ComparabilityField[] {
+  const items = list(value) ?? [];
+  if (items.includes('all')) return [...COMPARABILITY_FIELDS];
+  const valid = new Set<string>(COMPARABILITY_FIELDS);
+  const bad = items.filter((item) => !valid.has(item));
+  if (bad.length > 0) {
+    throw new UsageError(
+      `Unknown --allow-changes field(s): ${bad.join(', ')}. Valid: ${COMPARABILITY_FIELDS.join(', ')}, all.`,
+    );
+  }
+  return items as ComparabilityField[];
+}
+
+function parseSplit(value: string | undefined): 'all' | 'dev' | 'holdout' | undefined {
+  if (value === undefined) return undefined;
+  if (value === 'all' || value === 'dev' || value === 'holdout') return value;
+  throw new UsageError('--split must be all, dev, or holdout.');
+}
+
+function assertComparable(
+  basePath: string,
+  baseRecords: TrialRecord[],
+  nextPath: string | null,
+  nextRecords: TrialRecord[],
+  allowChanges: ComparabilityField[],
+): string[] {
+  const report = checkComparability(baseRecords, nextRecords, {
+    baseManifest: readManifest(basePath),
+    nextManifest: nextPath ? readManifest(nextPath) : null,
+    allowChanges,
+  });
+  if (!report.comparable) {
+    const fields = [...new Set(report.blocking.map((issue) => issue.field))].join(',');
+    const bullets = report.blocking.map((issue) => `- ${issue.message}`).join('\n');
+    throw new UsageError(
+      `These runs are not comparable:\n${bullets}\nPass --allow-changes ${fields} to compare anyway.`,
+    );
+  }
+  return report.allowed.map(
+    (issue) => `Comparability override (--allow-changes ${issue.field}): ${issue.message}`,
+  );
+}
+
+function latestRunDate(resultsDir: string): string | null {
+  if (!fs.existsSync(resultsDir)) return null;
+  let newest: string | null = null;
+  for (const file of fs.readdirSync(resultsDir)) {
+    if (!file.endsWith('.manifest.json')) continue;
+    try {
+      const manifest = readManifest(path.join(resultsDir, file));
+      if (manifest?.startedAt && (!newest || manifest.startedAt > newest)) {
+        newest = manifest.startedAt;
+      }
+    } catch {
+      // ignore malformed manifest
+    }
+  }
+  return newest;
 }
 
 const DIFF_INLINE_LIMIT = 60_000;
@@ -154,7 +238,10 @@ async function cmdTask(args: string[]) {
   const [sub, ...rest] = args;
   if (sub === 'add') return cmdTaskAdd(rest);
   if (sub === 'suggest') return cmdTaskSuggest(rest);
-  throw new UsageError('Usage: hindsight task add <fix-commit> | hindsight task suggest');
+  if (sub === 'lint') return cmdTaskLint(rest);
+  throw new UsageError(
+    'Usage: hindsight task add <fix-commit> | hindsight task suggest | hindsight task lint',
+  );
 }
 
 async function cmdTaskAdd(args: string[]) {
@@ -230,12 +317,26 @@ async function cmdTaskSuggest(args: string[]) {
     options: {
       config: { type: 'string' },
       since: { type: 'string' },
+      'since-last-run': { type: 'boolean' },
       limit: { type: 'string' },
       'any-message': { type: 'boolean' },
     },
   });
+  if (values.since && values['since-last-run']) {
+    throw new UsageError('Use --since or --since-last-run, not both.');
+  }
   const limit = positiveInteger(values.limit, 'limit') ?? 20;
   const config = await loadConfig(values.config ? { configPath: values.config } : {});
+  let since = values.since;
+  if (values['since-last-run']) {
+    const last = latestRunDate(config.resultsDir);
+    if (!last) {
+      throw new UsageError(
+        `No previous runs found in ${config.resultsDir}; pass --since <date> instead.`,
+      );
+    }
+    since = last;
+  }
   let existing: string[] = [];
   try {
     existing = loadTasks(config.tasksPath).map((task) => task.fix);
@@ -243,7 +344,7 @@ async function cmdTaskSuggest(args: string[]) {
     // no tasks file yet
   }
   const suggestions = suggestTasks(config, {
-    ...(values.since ? { since: values.since } : {}),
+    ...(since ? { since } : {}),
     limit,
     anyMessage: values['any-message'] ?? false,
     exclude: existing,
@@ -263,6 +364,59 @@ async function cmdTaskSuggest(args: string[]) {
     console.log(`            ${dim(`${files} · tests: ${suggestion.tests.join(', ')}`)}`);
   }
   console.log(`\nAdd one with ${bold('hindsight task add <commit>')}.`);
+}
+
+async function cmdTaskLint(args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      config: { type: 'string' },
+      tasks: { type: 'string' },
+      limit: { type: 'string' },
+      since: { type: 'string' },
+      rules: { type: 'string' },
+    },
+  });
+  const ids = list(values.tasks);
+  const limit = positiveInteger(values.limit, 'limit');
+  const config = await loadConfig(values.config ? { configPath: values.config } : {});
+  const tasks = selectTasks(loadTasks(config.tasksPath), {
+    ...(ids ? { ids } : {}),
+    ...(limit ? { limit } : {}),
+    includeFlaky: true,
+  });
+  if (values.rules && !fs.existsSync(values.rules)) {
+    throw new UsageError(`Rules file not found: ${values.rules}`);
+  }
+  let totalWarnings = 0;
+  for (const task of tasks) {
+    const warnings = lintTask(config, task);
+    for (const warning of warnings) {
+      totalWarnings += 1;
+      console.log(`${yellow('warning')} [${task.id}] (${warning.kind}) ${warning.message}`);
+    }
+  }
+  if (values.since) {
+    for (const warning of lintPromptDrift(config, tasks, values.since)) {
+      totalWarnings += 1;
+      console.log(
+        `${yellow('warning')} [${warning.taskId ?? 'run'}] (${warning.kind}) ${warning.message}`,
+      );
+    }
+  }
+  if (values.rules) {
+    for (const warning of lintRulesFile(config, tasks, values.rules)) {
+      totalWarnings += 1;
+      console.log(
+        `${yellow('warning')} [${warning.taskId ?? 'rules'}] (${warning.kind}) ${warning.message}`,
+      );
+    }
+  }
+  if (totalWarnings === 0) {
+    console.log(`${green('ok')} Checked ${tasks.length} task(s): no warnings.`);
+  } else {
+    console.log(`\n${totalWarnings} warning(s) across ${tasks.length} task(s).`);
+  }
 }
 
 async function cmdValidate(args: string[]) {
@@ -341,14 +495,18 @@ async function cmdRun(args: string[]) {
       variants: { type: 'string' },
       trials: { type: 'string' },
       concurrency: { type: 'string' },
+      'grade-concurrency': { type: 'string' },
       tasks: { type: 'string' },
       limit: { type: 'string' },
       'timeout-sec': { type: 'string' },
       'max-budget-usd': { type: 'string' },
       arg: { type: 'string', multiple: true },
       'run-id': { type: 'string' },
+      resume: { type: 'string' },
       'results-dir': { type: 'string' },
       compare: { type: 'string' },
+      'allow-changes': { type: 'string' },
+      split: { type: 'string' },
       'min-pass-rate': { type: 'string' },
       'keep-sandboxes': { type: 'boolean' },
       'include-diffs': { type: 'boolean' },
@@ -366,9 +524,15 @@ async function cmdRun(args: string[]) {
   const limit = positiveInteger(values.limit, 'limit');
   const trials = positiveInteger(values.trials, 'trials') ?? 1;
   const concurrency = positiveInteger(values.concurrency, 'concurrency') ?? 1;
+  const gradeConcurrency = positiveInteger(values['grade-concurrency'], 'grade-concurrency') ?? 1;
   const timeoutSec = number(values['timeout-sec'], 'timeout-sec') ?? 600;
   const maxBudgetUsd = number(values['max-budget-usd'], 'max-budget-usd');
   const minPassRate = number(values['min-pass-rate'], 'min-pass-rate');
+  const allowChanges = parseAllowChanges(values['allow-changes']);
+  const requestedSplit = parseSplit(values.split);
+  if (values.resume && values['run-id']) {
+    throw new UsageError('Use --resume or --run-id, not both.');
+  }
   const variants: Variant[] = values.variants
     ? loadVariants(values.variants)
     : [
@@ -387,7 +551,8 @@ async function cmdRun(args: string[]) {
   const loaded = await loadConfig(values.config ? { configPath: values.config } : {});
   const resultsDir = values['results-dir'];
   const config = resultsDir ? { ...loaded, resultsDir: path.resolve(resultsDir) } : loaded;
-  const tasks = selectTasks(loadTasks(config.tasksPath), {
+  const tasksFile = loadTasksFile(config.tasksPath);
+  const tasks = selectTasks(tasksFile.tasks, {
     ...(ids ? { ids } : {}),
     ...(limit ? { limit } : {}),
     includeFlaky: values['include-flaky'] ?? false,
@@ -403,7 +568,10 @@ async function cmdRun(args: string[]) {
     variants,
     trials,
     concurrency,
+    gradeConcurrency,
     timeoutSec,
+    ...(tasksFile.suite ? { suite: tasksFile.suite } : {}),
+    ...(values.resume ? { resume: values.resume } : {}),
     ...(values['run-id'] ? { runId: values['run-id'] } : {}),
     keepSandboxes: values['keep-sandboxes'] ?? false,
     includeDiffs: values['include-diffs'] ?? false,
@@ -421,16 +589,44 @@ async function cmdRun(args: string[]) {
         `${tty ? '\u001b[2K' : ''}${line(record, position)}${variants.length > 1 ? dim(` · ${record.variant}`) : ''}`,
       ),
   });
-  const comparison = values.compare
-    ? compare(readRecords(values.compare), output.records)
-    : undefined;
+  let comparison: ReturnType<typeof compare> | undefined;
+  const notices: string[] = [];
+  if (values.compare) {
+    const baseRecords = readRecords(values.compare);
+    notices.push(
+      ...assertComparable(
+        values.compare,
+        baseRecords,
+        output.jsonlPath,
+        output.records,
+        allowChanges,
+      ),
+    );
+    const effectiveSplit =
+      requestedSplit ??
+      (hasHoldoutTasks(baseRecords) && hasHoldoutTasks(output.records) ? 'holdout' : 'all');
+    if (effectiveSplit !== 'all') {
+      notices.push(
+        `Comparison evaluated on ${effectiveSplit} split only (pass --split all for all tasks).`,
+      );
+    }
+    comparison = compare(
+      filterBySplit(baseRecords, effectiveSplit),
+      filterBySplit(output.records, effectiveSplit),
+    );
+  }
   const reportPath = output.jsonlPath.replace(/\.jsonl$/, '.md');
   const htmlPath = output.jsonlPath.replace(/\.jsonl$/, '.html');
-  fs.writeFileSync(reportPath, runReport(`Run ${output.runId}`, output.records, comparison));
+  const reportNotice = notices.length > 0 ? { notices } : undefined;
+  fs.writeFileSync(
+    reportPath,
+    runReport(`Run ${output.runId}`, output.records, comparison, reportNotice),
+  );
   fs.writeFileSync(
     htmlPath,
     htmlReport(`Run ${output.runId}`, output.records, comparison, {
       diffs: diffResolver(path.dirname(output.jsonlPath)),
+      ...reportNotice,
     }),
   );
   console.log('');
@@ -458,16 +654,26 @@ async function cmdCompare(args: string[]) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { 'fail-on-regression': { type: 'boolean' } },
+    options: {
+      'fail-on-regression': { type: 'boolean' },
+      'allow-changes': { type: 'string' },
+      split: { type: 'string' },
+    },
   });
   const [basePath, nextPath] = positionals;
   if (!basePath)
     throw new UsageError(
       'Usage: hindsight compare <base.jsonl> <next.jsonl>, or compare <variants-run.jsonl>',
     );
+  const allowChanges = parseAllowChanges(values['allow-changes']);
+  const requestedSplit = parseSplit(values.split);
   const pairs: Array<[string, TrialRecord[], TrialRecord[]]> = [];
   if (nextPath) {
-    pairs.push(['', readRecords(basePath), readRecords(nextPath)]);
+    const baseRecords = readRecords(basePath);
+    const nextRecords = readRecords(nextPath);
+    const notices = assertComparable(basePath, baseRecords, nextPath, nextRecords, allowChanges);
+    for (const notice of notices) console.log(yellow(`Note: ${notice}`));
+    pairs.push(['', baseRecords, nextRecords]);
   } else {
     // One run with several variants: each against the first.
     const byVariant = splitByVariant(readRecords(basePath));
@@ -477,9 +683,14 @@ async function cmdCompare(args: string[]) {
     const [baseName, base] = first as [string, TrialRecord[]];
     for (const [name, records] of rest) pairs.push([`${name} vs ${baseName}`, base, records]);
   }
-  for (const [title, base, next] of pairs) {
+  for (const [title, rawBase, rawNext] of pairs) {
+    const effectiveSplit =
+      requestedSplit ?? (hasHoldoutTasks(rawBase) && hasHoldoutTasks(rawNext) ? 'holdout' : 'all');
+    const base = filterBySplit(rawBase, effectiveSplit);
+    const next = filterBySplit(rawNext, effectiveSplit);
     const comparison = compare(base, next);
-    if (title) console.log(`\n${bold(title)}`);
+    const suffix = effectiveSplit !== 'all' ? ` (${effectiveSplit} split)` : '';
+    if (title || suffix) console.log(`\n${bold(`${title || 'Comparison'}${suffix}`)}`);
     console.log(compareSection(comparison).join('\n'));
     if (values['fail-on-regression'] && comparison.significant && comparison.direction === 'worse')
       process.exitCode = 1;
@@ -490,20 +701,44 @@ async function cmdReport(args: string[]) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { compare: { type: 'string' }, out: { type: 'string' }, html: { type: 'boolean' } },
+    options: {
+      compare: { type: 'string' },
+      'allow-changes': { type: 'string' },
+      out: { type: 'string' },
+      html: { type: 'boolean' },
+    },
   });
   const runPath = positionals[0];
   if (!runPath)
     throw new UsageError(
       'Usage: hindsight report <run.jsonl> [--html] [--compare base.jsonl] [--out file]',
     );
+  const allowChanges = parseAllowChanges(values['allow-changes']);
   const records = readRecords(runPath);
-  const comparison = values.compare ? compare(readRecords(values.compare), records) : undefined;
+  const notices: string[] = [];
+  let comparison: ReturnType<typeof compare> | undefined;
+  if (values.compare) {
+    const baseRecords = readRecords(values.compare);
+    notices.push(...assertComparable(values.compare, baseRecords, runPath, records, allowChanges));
+    const effectiveSplit =
+      hasHoldoutTasks(baseRecords) && hasHoldoutTasks(records) ? 'holdout' : 'all';
+    if (effectiveSplit !== 'all') {
+      notices.push('Comparison evaluated on holdout split only.');
+    }
+    comparison = compare(
+      filterBySplit(baseRecords, effectiveSplit),
+      filterBySplit(records, effectiveSplit),
+    );
+  }
   const title = `Run ${path.basename(runPath, '.jsonl')}`;
   const html = values.html || values.out?.endsWith('.html');
+  const reportNotice = notices.length > 0 ? { notices } : undefined;
   const text = html
-    ? htmlReport(title, records, comparison, { diffs: diffResolver(path.dirname(runPath)) })
-    : runReport(title, records, comparison);
+    ? htmlReport(title, records, comparison, {
+        diffs: diffResolver(path.dirname(runPath)),
+        ...reportNotice,
+      })
+    : runReport(title, records, comparison, reportNotice);
   if (values.out) {
     fs.writeFileSync(values.out, text);
     console.log(`${green('wrote')} ${values.out}`);

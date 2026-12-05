@@ -53,30 +53,33 @@ function checksFor(detected: Detected): string[] {
       vitest: 'npx vitest run',
       node: 'node --test',
     }[detected.testRunner ?? 'node'];
+    const env = "{ TZ: 'UTC', LANG: 'en_US.UTF-8' }";
     checks.push(
-      `{ name: 'hidden-tests', run: '${test} {hiddenTests}', failureMode: 'hidden_test_fail' }`,
+      `{ name: 'hidden-tests', run: '${test} {hiddenTests}', failureMode: 'hidden_test_fail', env: ${env} }`,
     );
     checks.push(
-      `{ name: 'regression', run: '${test} {regressionTests}', failureMode: 'regression' }`,
+      `{ name: 'regression', run: '${test} {regressionTests}', failureMode: 'regression', env: ${env} }`,
     );
   }
   if (detected.kinds.includes('python')) {
+    const env = "{ TZ: 'UTC', LANG: 'en_US.UTF-8' }";
     checks.push("{ name: 'compile', run: 'python3 -m compileall -q .', failureMode: 'compile' }");
     checks.push(
-      "{ name: 'hidden-tests', run: 'python3 -m pytest -q {hiddenTests}', failureMode: 'hidden_test_fail' }",
+      `{ name: 'hidden-tests', run: 'python3 -m pytest -q {hiddenTests}', failureMode: 'hidden_test_fail', env: ${env} }`,
     );
     checks.push(
-      "{ name: 'regression', run: 'python3 -m pytest -q {regressionTests}', failureMode: 'regression' }",
+      `{ name: 'regression', run: 'python3 -m pytest -q {regressionTests}', failureMode: 'regression', env: ${env} }`,
     );
   }
   if (detected.kinds.includes('go')) {
+    const env = "{ TZ: 'UTC', LANG: 'en_US.UTF-8' }";
     checks.push("{ name: 'build', run: 'go build ./...', failureMode: 'compile' }");
     checks.push("{ name: 'vet', run: 'go vet ./...', failureMode: 'lint' }");
     checks.push(
-      "{ name: 'hidden-tests', run: 'go test {hiddenTestDirs}', failureMode: 'hidden_test_fail' }",
+      `{ name: 'hidden-tests', run: 'go test {hiddenTestDirs}', failureMode: 'hidden_test_fail', env: ${env} }`,
     );
     checks.push(
-      "{ name: 'regression', run: 'go test {regressionTestDirs}', failureMode: 'regression' }",
+      `{ name: 'regression', run: 'go test {regressionTestDirs}', failureMode: 'regression', env: ${env} }`,
     );
   }
   if (checks.length === 0) {

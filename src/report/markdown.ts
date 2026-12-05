@@ -1,5 +1,18 @@
 import type { TrialRecord } from '../results/store.js';
-import { type Comparison, compare, type RunSummary, splitByVariant, summarize } from './summary.js';
+import {
+  type Comparison,
+  compare,
+  filterBySplit,
+  hasHoldoutTasks,
+  type RunSummary,
+  splitByVariant,
+  summarize,
+} from './summary.js';
+
+export interface ReportNotice {
+  /** Warnings shown at the top of a report (e.g. `--allow-changes` overrides or holdout-only scope). */
+  notices?: string[];
+}
 
 export const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
 export const usd = (value: number | null) =>
@@ -62,15 +75,37 @@ function failureModesSection(summary: RunSummary): string[] {
   return out;
 }
 
+function splitsSection(summary: RunSummary): string[] {
+  if (!summary.bySplit) return [];
+  const out = [
+    '',
+    '## By split',
+    '',
+    '| Split | Pass rate | Tasks solved | Trials |',
+    '|---|---|---|---|',
+  ];
+  for (const split of ['holdout', 'dev'] as const) {
+    const stats = summary.bySplit[split];
+    if (!stats) continue;
+    const rate = stats.trials > 0 ? stats.passed / stats.trials : 0;
+    out.push(
+      `| ${split} | ${pct(rate)} | ${stats.tasksSolved}/${stats.tasks} | ${stats.passed}/${stats.trials} |`,
+    );
+  }
+  return out;
+}
+
 /** Several variants in one run: a row each, comparisons with the first, and a task grid. */
-function variantsReport(title: string, records: TrialRecord[]): string {
+function variantsReport(title: string, records: TrialRecord[], options?: ReportNotice): string {
   const byVariant = splitByVariant(records);
   const names = [...byVariant.keys()];
   const [baselineName] = names;
   const baseline = byVariant.get(baselineName as string) as TrialRecord[];
+  const holdoutOnly = hasHoldoutTasks(records);
   const out: string[] = [
     `# ${title}`,
     '',
+    ...(options?.notices?.length ? [...options.notices.map((n) => `> **Note:** ${n}`), ''] : []),
     `${names.length} variants on the same tasks; the first, **${baselineName}**, is the baseline.`,
     '',
     '| Variant | Pass rate | 95% CI | Tasks solved | Cost | Per solved trial | Median time |',
@@ -82,9 +117,25 @@ function variantsReport(title: string, records: TrialRecord[]): string {
       `| ${name} | **${pct(summary.passRate)}** (${summary.passed}/${summary.trials}) | ${pct(summary.interval.low)}–${pct(summary.interval.high)} | ${summary.tasksSolved}/${summary.tasks.length} | ${usd(summary.costUsd)}${summary.costEstimated ? ' (est.)' : ''} | ${usd(summary.costPerSolvedTaskUsd)} | ${seconds(summary.medianDurationMs)} |`,
     );
   }
+  if (holdoutOnly) {
+    out.push('', '## By split', '', '| Variant | Holdout | Dev |', '|---|---|---|');
+    for (const [name, list] of byVariant) {
+      const s = summarize(list);
+      const cell = (split: 'holdout' | 'dev') => {
+        const st = s.bySplit?.[split];
+        if (!st) return '—';
+        return `${pct(st.trials > 0 ? st.passed / st.trials : 0)} (${st.passed}/${st.trials})`;
+      };
+      out.push(`| ${name} | ${cell('holdout')} | ${cell('dev')} |`);
+    }
+  }
   for (const name of names.slice(1)) {
-    const comparison = compare(baseline, byVariant.get(name) as TrialRecord[]);
-    out.push('', `## ${name} vs ${baselineName}`, '', `**${comparison.verdict}**`);
+    const nextList = byVariant.get(name) as TrialRecord[];
+    const cmpBase = holdoutOnly ? filterBySplit(baseline, 'holdout') : baseline;
+    const cmpNext = holdoutOnly ? filterBySplit(nextList, 'holdout') : nextList;
+    const comparison = compare(cmpBase, cmpNext);
+    const scope = holdoutOnly ? ' (holdout only)' : '';
+    out.push('', `## ${name} vs ${baselineName}${scope}`, '', `**${comparison.verdict}**`);
     if (comparison.fixed.length > 0) out.push('', `Fixed: ${comparison.fixed.join(', ')}`);
     if (comparison.regressed.length > 0)
       out.push('', `Regressed: ${comparison.regressed.join(', ')}`);
@@ -113,15 +164,22 @@ function variantsReport(title: string, records: TrialRecord[]): string {
   return `${out.join('\n')}\n`;
 }
 
-export function runReport(title: string, records: TrialRecord[], comparison?: Comparison): string {
-  if (splitByVariant(records).size > 1) return variantsReport(title, records);
+export function runReport(
+  title: string,
+  records: TrialRecord[],
+  comparison?: Comparison,
+  options?: ReportNotice,
+): string {
+  if (splitByVariant(records).size > 1) return variantsReport(title, records, options);
   const summary = summarize(records);
   const out: string[] = [
     `# ${title}`,
     '',
+    ...(options?.notices?.length ? [...options.notices.map((n) => `> **Note:** ${n}`), ''] : []),
     `Variant: ${records[0]?.variant ?? '—'}`,
     '',
     ...headline(summary),
+    ...splitsSection(summary),
     '',
     ...failureModesSection(summary),
   ];

@@ -12,6 +12,12 @@ interface TestOptions {
 
 const JS_FILES = ['*.js', '*.jsx', '*.ts', '*.tsx', '*.mjs', '*.cjs', '*.mts', '*.cts'];
 
+/** Pinned locale/timezone for test checks so results don't depend on the host machine's clock or locale. */
+export const DEFAULT_CHECK_ENV: Record<string, string> = {
+  TZ: 'UTC',
+  LANG: 'en_US.UTF-8',
+};
+
 function testCheck(
   name: string,
   command: (placeholder: string) => string,
@@ -22,6 +28,7 @@ function testCheck(
     name: regression ? `${name}-regression` : name,
     run: command(regression ? '{regressionTests}' : '{hiddenTests}'),
     failureMode: regression ? 'regression' : 'hidden_test_fail',
+    env: { ...DEFAULT_CHECK_ENV },
     ...(options.matrix ? { matrix: options.matrix } : {}),
     ...(options.timeoutSec ? { timeoutSec: options.timeoutSec } : {}),
   };

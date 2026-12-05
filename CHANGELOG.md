@@ -45,3 +45,18 @@ First release: the in-repo prototype as a package.
 - Bug fixes: create parent directories for nested `sandbox.rulesFile` paths (e.g.
   `.github/copilot-instructions.md`), avoid `NaN` SVG coordinates when all variants report `$0` cost,
   and report missing result files or bad runner setup cleanly with exit code 2.
+- Run fingerprinting and comparability: every attempt records `taskHash`, `timeoutSec`, and `checksEnv`,
+  manifests record `suite` (`{ name, version }`) and prompts, and `compare` refuses incomparable runs
+  unless `--allow-changes` is passed (shown as a banner at the top of Markdown and HTML reports).
+- `run --resume <run.jsonl>`: finish an interrupted run without repeating completed attempts, refusing
+  if any task fingerprint, suite version, rules file, or concurrency setting drifted.
+- `run --grade-concurrency <n>` (default 1): serialize grading while running agents in parallel with
+  `--concurrency`, preventing parallel check suites from timing each other out.
+- Test presets and `hindsight init` pin `TZ=UTC` and `LANG=en_US.UTF-8` so host locale doesn't affect
+  results.
+- Per-task `hiddenTestOverrides` to loosen or strengthen hidden tests without rewriting git history.
+- `hindsight task lint`: warns on over-strict hidden tests (`exact-text`, including strict `undefined`
+  checks), post-failure prompt edits (`--since <run.jsonl>`), and rules files naming fix-only
+  identifiers (`--rules <file>`).
+- Per-task `split: "dev" | "holdout"` (reports show both splits apart; `compare` judges on `holdout` by
+  default, with `--split all` to override) and `task suggest --since-last-run`.

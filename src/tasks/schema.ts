@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+export const SuiteSchema = z.object({
+  name: z.string().min(1),
+  version: z.string().min(1),
+});
+
+export type Suite = z.output<typeof SuiteSchema>;
+
 export const TaskSchema = z.object({
   id: z.string().regex(/^[\w.-]+$/, 'letters, digits, dot, dash and underscore only'),
   title: z.string().min(1),
@@ -16,6 +23,12 @@ export const TaskSchema = z.object({
     .array(z.string().min(1))
     .min(1)
     .describe('Test files from the fix commit, copied in after the agent finishes.'),
+  hiddenTestOverrides: z
+    .record(z.string().min(1), z.string().min(1))
+    .optional()
+    .describe(
+      'Local test files (relative to the tasks file) copied over the sandbox after hiddenTests, to loosen or strengthen a test without rewriting history.',
+    ),
   regressionTests: z
     .array(z.string().min(1))
     .default([])
@@ -29,6 +42,10 @@ export const TaskSchema = z.object({
     .min(1)
     .describe('What the agent is told: the problem and the public contract, never the fix.'),
   timeoutSec: z.number().positive().optional().describe("The agent's time limit for this task."),
+  split: z
+    .enum(['dev', 'holdout'])
+    .optional()
+    .describe('Use dev to tune prompts/rules and holdout to report unbiased comparisons.'),
   tags: z.array(z.string()).default([]),
   flaky: z
     .boolean()
@@ -39,6 +56,9 @@ export const TaskSchema = z.object({
 export const TasksFileSchema = z.object({
   $schema: z.string().optional(),
   version: z.literal(1).default(1),
+  suite: SuiteSchema.optional().describe(
+    'Name and version of this task set; recorded in manifests so compare refuses mixed suites.',
+  ),
   tasks: z.array(TaskSchema),
 });
 

@@ -27,3 +27,22 @@ export async function mapPool<T, R>(
   if (failure !== null) throw (failure as { error: unknown }).error;
   return results;
 }
+
+/** A small async semaphore so grading can run at a lower concurrency than agents. */
+export function createSemaphore(limit: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  const cap = Math.max(1, Math.floor(limit) || 1);
+  let active = 0;
+  const queue: Array<() => void> = [];
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active >= cap) {
+      await new Promise<void>((resolve) => queue.push(resolve));
+    }
+    active += 1;
+    try {
+      return await fn();
+    } finally {
+      active -= 1;
+      queue.shift()?.();
+    }
+  };
+}

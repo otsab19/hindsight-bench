@@ -22,6 +22,13 @@ export interface TaskOutcome {
   medianDurationMs: number | null;
 }
 
+export interface SplitStats {
+  trials: number;
+  passed: number;
+  tasks: number;
+  tasksSolved: number;
+}
+
 export interface RunSummary {
   trials: number;
   passed: number;
@@ -35,6 +42,8 @@ export interface RunSummary {
   passAllK: { k: number; value: number } | null;
   byFailureMode: Record<string, number>;
   byCategory: Record<string, { trials: number; passed: number }>;
+  /** Breakdown by `dev` and `holdout`, when tasks carry a `split`. */
+  bySplit?: Partial<Record<'dev' | 'holdout', SplitStats>>;
   costUsd: number | null;
   /** Some of the cost was estimated from tokens (config `prices`). */
   costEstimated: boolean;
@@ -102,6 +111,25 @@ export function summarize(records: TrialRecord[]): RunSummary {
 
   const minTrials = tasks.length > 0 ? Math.min(...tasks.map((task) => task.trials)) : 0;
   const tasksSolved = tasks.filter((task) => task.solved).length;
+  const hasSplits = records.some((record) => record.split === 'dev' || record.split === 'holdout');
+  const bySplit: Partial<Record<'dev' | 'holdout', SplitStats>> | undefined = hasSplits
+    ? (() => {
+        const out: Partial<Record<'dev' | 'holdout', SplitStats>> = {};
+        for (const split of ['dev', 'holdout'] as const) {
+          const splitRecords = records.filter((record) => record.split === split);
+          if (splitRecords.length === 0) continue;
+          const splitTaskIds = new Set(splitRecords.map((record) => record.taskId));
+          const splitTasks = tasks.filter((task) => splitTaskIds.has(task.taskId));
+          out[split] = {
+            trials: splitRecords.length,
+            passed: splitRecords.filter((record) => record.passed).length,
+            tasks: splitTasks.length,
+            tasksSolved: splitTasks.filter((task) => task.solved).length,
+          };
+        }
+        return out;
+      })()
+    : undefined;
   return {
     trials: records.length,
     passed,
@@ -129,6 +157,7 @@ export function summarize(records: TrialRecord[]): RunSummary {
         : null,
     byFailureMode,
     byCategory,
+    ...(bySplit ? { bySplit } : {}),
     costUsd: hasCost ? cost : null,
     costEstimated: records.some((record) => record.costEstimated === true),
     costPerSolvedTaskUsd: hasCost && passed > 0 ? cost / passed : null,
@@ -263,4 +292,18 @@ export function splitByVariant(records: TrialRecord[]): Map<string, TrialRecord[
     byVariant.set(record.variant, list);
   }
   return byVariant;
+}
+
+/** Filter records to a split (`dev` or `holdout`), or keep all records for `'all'`. */
+export function filterBySplit(
+  records: TrialRecord[],
+  split: 'all' | 'dev' | 'holdout',
+): TrialRecord[] {
+  if (split === 'all') return records;
+  return records.filter((record) => record.split === split);
+}
+
+/** True when any record in the list is marked `holdout`. */
+export function hasHoldoutTasks(records: TrialRecord[]): boolean {
+  return records.some((record) => record.split === 'holdout');
 }

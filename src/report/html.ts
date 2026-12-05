@@ -1,6 +1,14 @@
 import type { TrialRecord } from '../results/store.js';
 import { pct, seconds, usd } from './markdown.js';
-import { type Comparison, compare, type RunSummary, splitByVariant, summarize } from './summary.js';
+import {
+  type Comparison,
+  compare,
+  filterBySplit,
+  hasHoldoutTasks,
+  type RunSummary,
+  splitByVariant,
+  summarize,
+} from './summary.js';
 
 export interface HtmlReportOptions {
   /**
@@ -8,6 +16,8 @@ export interface HtmlReportOptions {
    * failure card. Leave unset to keep code out of the HTML report.
    */
   diffs?: Record<string, string> | ((diffPath: string) => string | null | undefined);
+  /** Prominent notices at the top of the report (e.g. `--allow-changes` comparability warnings). */
+  notices?: string[];
 }
 
 /** Everything from a run is data (task ids, agent output, diffs): escaped before it reaches the page. */
@@ -58,6 +68,8 @@ h2{font-size:15px;letter-spacing:-.01em;margin:0 0 12px}
 .theme-btn{appearance:none;background:var(--surface-1);color:var(--text-secondary);border:1px solid var(--border);
 border-radius:8px;padding:6px 12px;font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap}
 .theme-btn:hover{color:var(--text-primary);background:var(--surface-2)}
+.notice{background:var(--warning-bg);border:1px solid var(--warning);border-radius:10px;padding:12px 16px;margin:0 0 16px;font-size:13px}
+.notice strong{color:var(--warning)}
 .card{background:var(--surface-1);border:1px solid var(--border);border-radius:10px;padding:20px;margin:0 0 16px}
 .grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
 .grid-2 .card{margin:0}
@@ -485,6 +497,22 @@ ${dots}</svg></div>`;
  * with the first, and pass rate against cost. Both get failure modes, a category breakdown, a
  * clickable task grid, filterable failures and optional inline diffs.
  */
+function splitCard(rows: Array<{ name: string; summary: RunSummary }>): string {
+  if (!rows.some((row) => row.summary.bySplit)) return '';
+  const body = rows
+    .map(({ name, summary }) => {
+      const cell = (split: 'holdout' | 'dev') => {
+        const st = summary.bySplit?.[split];
+        if (!st) return '<span class="muted">—</span>';
+        const rate = st.trials > 0 ? st.passed / st.trials : 0;
+        return `<strong>${pct(rate)}</strong> <span class="muted small">(${st.passed}/${st.trials} · ${st.tasksSolved}/${st.tasks} tasks)</span>`;
+      };
+      return `<tr><td><strong>${esc(name)}</strong></td><td>${cell('holdout')}</td><td>${cell('dev')}</td></tr>`;
+    })
+    .join('\n');
+  return `<div class="card"><h2>By split (holdout vs dev)</h2><p class="muted small" style="margin:-6px 0 12px">Tune prompts and rules on <code>dev</code>; judge comparisons on <code>holdout</code>.</p><div class="table-wrap"><table><thead><tr><th>Variant</th><th>Holdout</th><th>Dev</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+}
+
 export function htmlReport(
   title: string,
   records: TrialRecord[],
@@ -494,8 +522,16 @@ export function htmlReport(
   const byVariant = splitByVariant(records);
   const names = [...byVariant.keys()];
   const sections: string[] = [];
+  if (options?.notices?.length) {
+    sections.push(
+      ...options.notices.map(
+        (notice) => `<div class="notice"><strong>Note:</strong> ${esc(notice)}</div>`,
+      ),
+    );
+  }
   const taskCount = new Set(records.map((r) => r.taskId)).size;
   const subtitle = `${names.length > 1 ? `${names.length} variants` : esc(names[0] ?? '—')} · ${taskCount} task${taskCount === 1 ? '' : 's'} · ${records.length} attempt${records.length === 1 ? '' : 's'}`;
+  const holdoutOnly = hasHoldoutTasks(records);
 
   if (names.length > 1) {
     const rows = names.map((name) => ({ name, summary: summarize(byVariant.get(name) ?? []) }));
@@ -512,18 +548,25 @@ export function htmlReport(
         1,
       )}${variantTable(rows)}</div>`,
     );
+    sections.push(splitCard(rows));
     const [baselineName] = names;
+    const baseAll = byVariant.get(baselineName as string) ?? [];
     for (const name of names.slice(1)) {
+      const nextAll = byVariant.get(name) ?? [];
+      const cmpBase = holdoutOnly ? filterBySplit(baseAll, 'holdout') : baseAll;
+      const cmpNext = holdoutOnly ? filterBySplit(nextAll, 'holdout') : nextAll;
       sections.push(
         comparisonCard(
-          compare(byVariant.get(baselineName as string) ?? [], byVariant.get(name) ?? []),
-          `${name} vs ${baselineName}`,
+          compare(cmpBase, cmpNext),
+          `${name} vs ${baselineName}${holdoutOnly ? ' (holdout only)' : ''}`,
         ),
       );
     }
     sections.push(costScatter(rows));
   } else {
-    sections.push(tiles(summarize(records)));
+    const summary = summarize(records);
+    sections.push(tiles(summary));
+    sections.push(splitCard([{ name: names[0] ?? 'run', summary }]));
     if (comparison) sections.push(comparisonCard(comparison, 'Compared with the baseline'));
   }
 

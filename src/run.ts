@@ -8,6 +8,8 @@ import { buildPrompt } from './prompt.js';
 import {
   appendRecord,
   type RunManifest,
+  readManifest,
+  readRecords,
   type TrialRecord,
   writeManifest,
 } from './results/store.js';
@@ -17,9 +19,10 @@ import { estimateCost } from './runners/usage.js';
 import { prepareImage } from './sandbox/container.js';
 import { commitFiles, headCommit } from './sandbox/git.js';
 import { createSandbox, type Sandbox, SetupError } from './sandbox/index.js';
-import type { Task } from './tasks/schema.js';
+import { taskFingerprint } from './tasks/load.js';
+import type { Suite, Task } from './tasks/schema.js';
 import { matchesAny } from './util/glob.js';
-import { mapPool } from './util/pool.js';
+import { createSemaphore, mapPool } from './util/pool.js';
 import { redactSecrets } from './util/redact.js';
 import { VERSION } from './version.js';
 
@@ -44,8 +47,17 @@ export interface RunOptions {
    * port, a shared database or a shared cache can clash, and timings get noisier under load.
    */
   concurrency?: number;
+  /**
+   * How many sandboxes grade at once (default 1): parallel test suites compete for CPU/RAM and can
+   * turn healthy fixes into check timeouts that look like agent failures.
+   */
+  gradeConcurrency?: number;
   /** Per-task agent time limit (a task's own `timeoutSec` wins). */
   timeoutSec?: number;
+  /** Suite name and version from the tasks file, recorded in the manifest. */
+  suite?: Suite;
+  /** Resume an unfinished run (.jsonl): skips already-recorded attempts and refuses if anything drifted. */
+  resume?: string;
   runId?: string;
   keepSandboxes?: boolean;
   /** Write each agent's change as a .diff beside its transcript (results hold no code otherwise). */
@@ -123,16 +135,40 @@ function withCost(
     : { usage: { ...result.usage, costUsd }, estimated: true };
 }
 
+/** Redacted, key-sorted view of configured check env vars (omitted when none are configured). */
+function configuredChecksEnv(
+  config: ResolvedConfig,
+): Record<string, Record<string, string>> | undefined {
+  const out: Record<string, Record<string, string>> = {};
+  for (const check of config.checks) {
+    if (!check.env || Object.keys(check.env).length === 0) continue;
+    const sorted: Record<string, string> = {};
+    for (const key of Object.keys(check.env).sort()) {
+      sorted[key] = redactSecrets(check.env[key] as string);
+    }
+    out[check.name] = sorted;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+const attemptKey = (taskId: string, variant: string, trial: number) =>
+  `${taskId}\0${variant}\0${trial}`;
+
 /** Run every task × variant × trial, writing each result as it lands (a crash loses nothing). */
 export async function runBench(options: RunOptions): Promise<RunOutput> {
   const { config, tasks, variants } = options;
   const trials = Math.max(1, options.trials ?? 1);
   const concurrency = Math.max(1, Math.floor(options.concurrency ?? 1));
-  const runId = options.runId ?? defaultRunId(variants);
-  const jsonlPath = path.join(config.resultsDir, `${runId}.jsonl`);
-  const manifestPath = path.join(config.resultsDir, `${runId}.manifest.json`);
-  const transcriptsDir = path.join(config.resultsDir, runId);
-  if (fs.existsSync(jsonlPath))
+  const gradeConcurrency = Math.max(1, Math.floor(options.gradeConcurrency ?? 1));
+  const resumePath = options.resume ? path.resolve(options.resume) : null;
+  const runId = resumePath
+    ? path.basename(resumePath, '.jsonl')
+    : (options.runId ?? defaultRunId(variants));
+  const resultsDir = resumePath ? path.dirname(resumePath) : config.resultsDir;
+  const jsonlPath = resumePath ?? path.join(resultsDir, `${runId}.jsonl`);
+  const manifestPath = path.join(resultsDir, `${runId}.manifest.json`);
+  const transcriptsDir = path.join(resultsDir, runId);
+  if (!resumePath && fs.existsSync(jsonlPath))
     throw new SetupError(`${jsonlPath} already exists: pick another --run-id.`);
 
   const names = variants.map(variantName);
@@ -158,21 +194,99 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
     if (variant.rules && !fs.existsSync(variant.rules))
       throw new SetupError(`Rules file not found: ${variant.rules}`);
   }
+
+  const checksEnv = configuredChecksEnv(config);
+  const hashes = new Map(tasks.map((task) => [task.id, taskFingerprint(config, task)]));
+  const effectiveTimeout = (task: Task) => task.timeoutSec ?? options.timeoutSec ?? 600;
+  const existingMap = new Map<string, TrialRecord>();
+  let existingManifest: RunManifest | null = null;
+  if (resumePath) {
+    const existingRecords = readRecords(resumePath);
+    existingManifest = readManifest(resumePath);
+    const mismatches: string[] = [];
+    if (existingManifest) {
+      const prevSuite = existingManifest.suite
+        ? `${existingManifest.suite.name}@${existingManifest.suite.version}`
+        : null;
+      const nextSuite = options.suite ? `${options.suite.name}@${options.suite.version}` : null;
+      if (prevSuite !== nextSuite) {
+        mismatches.push(`suite changed (${prevSuite ?? 'none'} → ${nextSuite ?? 'none'})`);
+      }
+      if ((existingManifest.concurrency ?? 1) !== concurrency) {
+        mismatches.push(
+          `concurrency changed (${existingManifest.concurrency ?? 1} → ${concurrency})`,
+        );
+      }
+      if ((existingManifest.gradeConcurrency ?? 1) !== gradeConcurrency) {
+        mismatches.push(
+          `gradeConcurrency changed (${existingManifest.gradeConcurrency ?? 1} → ${gradeConcurrency})`,
+        );
+      }
+      for (const variant of variants) {
+        const name = variantName(variant);
+        const prior = existingManifest.variants.find((item) => item.name === name);
+        if (!prior) continue;
+        if (prior.runner !== variant.runner || (prior.model ?? null) !== (variant.model ?? null)) {
+          mismatches.push(`variant "${name}" runner/model changed`);
+        }
+        const rulesHash = hashFile(variant.rules);
+        if ((prior.rulesHash ?? null) !== rulesHash) {
+          mismatches.push(`variant "${name}" rules file changed`);
+        }
+      }
+    }
+    const envJson = JSON.stringify(checksEnv ?? null);
+    for (const rec of existingRecords) {
+      existingMap.set(attemptKey(rec.taskId, rec.variant, rec.trial), rec);
+      const expectedHash = hashes.get(rec.taskId);
+      if (expectedHash && rec.taskHash && rec.taskHash !== expectedHash) {
+        mismatches.push(
+          `task "${rec.taskId}" changed (taskHash ${rec.taskHash} → ${expectedHash})`,
+        );
+      }
+      const task = tasks.find((item) => item.id === rec.taskId);
+      if (task && rec.timeoutSec !== undefined && rec.timeoutSec !== effectiveTimeout(task)) {
+        mismatches.push(
+          `task "${rec.taskId}" timeoutSec changed (${rec.timeoutSec}s → ${effectiveTimeout(task)}s)`,
+        );
+      }
+      if (
+        task &&
+        rec.checksEnv !== undefined &&
+        JSON.stringify(rec.checksEnv ?? null) !== envJson
+      ) {
+        mismatches.push(`task "${rec.taskId}" checksEnv changed`);
+      }
+    }
+    if (mismatches.length > 0) {
+      const unique = [...new Set(mismatches)];
+      throw new SetupError(
+        `Cannot resume ${resumePath}: setup does not match the recorded run:\n- ${unique.join('\n- ')}\nStart a new run instead.`,
+      );
+    }
+  }
+
   // Before any agent starts: no Docker, or no image, would fail every attempt.
   const { container } = config.sandbox;
   const imageId = container ? prepareImage(container) : null;
 
+  const prompts: Record<string, string> = { ...(existingManifest?.prompts ?? {}) };
+  for (const task of tasks) prompts[task.id] = redactSecrets(task.prompt);
+
   const manifest: RunManifest = {
     runId,
-    startedAt: new Date().toISOString(),
+    startedAt: existingManifest?.startedAt ?? new Date().toISOString(),
     tool: { name: 'hindsight-bench', version: VERSION },
     node: process.version,
     platform: `${os.platform()} ${os.release()} ${os.arch()}`,
-    repoHead: headCommit(config.repoDir),
+    repoHead: existingManifest?.repoHead ?? headCommit(config.repoDir),
     configPath: config.configPath,
     configHash: hashFile(config.configPath) ?? '',
+    ...(options.suite ? { suite: options.suite } : {}),
     trials,
     ...(concurrency > 1 ? { concurrency } : {}),
+    ...(gradeConcurrency > 1 || concurrency > 1 ? { gradeConcurrency } : {}),
+    prompts,
     ...(container && imageId
       ? {
           container: {
@@ -198,15 +312,24 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
 
   const total = tasks.length * variants.length * trials;
   let done = 0;
+  const withGradeSlot = createSemaphore(gradeConcurrency);
   // Tasks run side by side; one task's variants and trials run one after another, so they share
   // conditions, and every task starts with the first variant (the baseline comes first in the JSONL).
   const perTask = await mapPool(tasks, concurrency, async (task) => {
     const taskRecords: TrialRecord[] = [];
+    const taskHash = hashes.get(task.id) as string;
+    const timeoutSec = effectiveTimeout(task);
     for (const [index, variant] of variants.entries()) {
       const runner = runners[index];
       if (!runner) continue;
       for (let trial = 1; trial <= trials; trial += 1) {
         const name = variantName(variant);
+        const existing = existingMap.get(attemptKey(task.id, name, trial));
+        if (existing) {
+          taskRecords.push(existing);
+          done += 1;
+          continue;
+        }
         options.onStart?.({ task, variant: name, trial, done, total });
         const startedAt = new Date().toISOString();
         const base = {
@@ -217,12 +340,16 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
           variant: name,
           trial,
           startedAt,
+          taskHash,
+          timeoutSec,
+          ...(checksEnv ? { checksEnv } : {}),
+          ...(task.split ? { split: task.split } : {}),
         };
         let record: TrialRecord;
         let sandbox: Sandbox | null = null;
         try {
           sandbox = await createSandbox({ config, task, rulesPath: variant.rules ?? null });
-          const timeoutMs = (task.timeoutSec ?? options.timeoutSec ?? 600) * 1000;
+          const timeoutMs = timeoutSec * 1000;
           const runnerResult: RunnerResult = await runner.run({
             config,
             task,
@@ -241,14 +368,17 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
             fs.writeFileSync(transcriptPath, redactSecrets(runnerResult.transcript));
           }
           const cost = withCost(config, runnerResult);
-          const gradeStartedAt = Date.now();
-          const grade = await gradeSandbox({
-            config,
-            task,
-            sandboxDir: sandbox.dir,
-            runnerResult,
-            allowNoChanges: options.allowNoChanges ?? false,
-            includePatch: options.includeDiffs ?? false,
+          const { grade, gradeDurationMs } = await withGradeSlot(async () => {
+            const gradeStartedAt = Date.now();
+            const graded = await gradeSandbox({
+              config,
+              task,
+              sandboxDir: sandbox?.dir as string,
+              runnerResult,
+              allowNoChanges: options.allowNoChanges ?? false,
+              includePatch: options.includeDiffs ?? false,
+            });
+            return { grade: graded, gradeDurationMs: Date.now() - gradeStartedAt };
           });
           let diffPath: string | undefined;
           if (grade.patch) {
@@ -264,7 +394,7 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
             failureMode: grade.failureMode,
             summary: grade.summary,
             durationMs: runnerResult.durationMs,
-            gradeDurationMs: Date.now() - gradeStartedAt,
+            gradeDurationMs,
             usage: cost.usage,
             ...(cost.estimated ? { costEstimated: true } : {}),
             changedFiles: grade.changedFiles,
@@ -275,9 +405,9 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
             // Output is kept for the check that failed only: enough to see why, small files.
             checks: grade.checks.map((check) => (check.passed ? { ...check, output: '' } : check)),
             ...(transcriptPath
-              ? { transcriptPath: path.relative(config.resultsDir, transcriptPath) }
+              ? { transcriptPath: path.relative(resultsDir, transcriptPath) }
               : {}),
-            ...(diffPath ? { diffPath: path.relative(config.resultsDir, diffPath) } : {}),
+            ...(diffPath ? { diffPath: path.relative(resultsDir, diffPath) } : {}),
           };
         } catch (error) {
           const isSetup = error instanceof SetupError;
