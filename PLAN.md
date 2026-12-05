@@ -298,7 +298,7 @@ The **demo repo** makes this a showcase. It's a small but real TypeScript projec
 **Where it stands (2026-12-05).** Done: 0.1–0.4 in full. From 0.5, the HTML report and the GitHub Action (`action/`, tested against a fake `gh`). 0.6 is done: `sandbox.container`, with CI validating the demo in `node:22-alpine` with the network off. The demo repo from section 13 (`examples/demo/create.mjs`, validated in CI) is done too, as are the smaller items from sections 9–11: `--concurrency`, `--include-diffs`, secret redaction, a bootstrap interval for the cost change, and `task add --draft-prompt`. Still open:
 
 - 0.1's "done when": run the origin repo's 15 tasks through the package and match the prototype (section 15; needs the private repo).
-- 0.5: docs site with a live sample report, README demo GIF, and the Action commenting on a real PR. All three need the repository on GitHub, and the Action's `uses:` line in the README needs the owner's name.
+- 0.5: docs site with a live sample report, README demo GIF, and the Action commenting on a real PR. All three need the repository on GitHub (now `otsab19/hindsight-bench`).
 - 1.0: aider and gemini-cli adapters (the `command` runner covers them meanwhile; adapters need recorded output from the real CLIs, which aren't installed here), then a schema freeze.
 - Publishing: npm, a tagged release, and the portfolio checklist in section 16 (the case study needs real runs on a real repository).
 

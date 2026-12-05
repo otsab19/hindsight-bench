@@ -13,6 +13,12 @@
     "swe-bench"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/otsab19/hindsight-bench.git"
+  },
+  "homepage": "https://github.com/otsab19/hindsight-bench#readme",
+  "bugs": "https://github.com/otsab19/hindsight-bench/issues",
   "type": "module",
   "engines": {
     "node": ">=20.12"

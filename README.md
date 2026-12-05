@@ -183,7 +183,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci # whatever your checks need
       - run: npm install -g @anthropic-ai/claude-code
-      - uses: <owner>/hindsight-bench/action@v0
+      - uses: otsab19/hindsight-bench/action@main # pin a release tag once there is one
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
