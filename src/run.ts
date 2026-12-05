@@ -14,6 +14,7 @@ import {
 import { getRunner } from './runners/index.js';
 import { NO_USAGE, type RunnerResult, type Usage } from './runners/types.js';
 import { estimateCost } from './runners/usage.js';
+import { prepareImage } from './sandbox/container.js';
 import { commitFiles, headCommit } from './sandbox/git.js';
 import { createSandbox, type Sandbox, SetupError } from './sandbox/index.js';
 import type { Task } from './tasks/schema.js';
@@ -148,6 +149,9 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
     if (variant.rules && !fs.existsSync(variant.rules))
       throw new Error(`Rules file not found: ${variant.rules}`);
   }
+  // Before any agent starts: no Docker, or no image, would fail every attempt.
+  const { container } = config.sandbox;
+  const imageId = container ? prepareImage(container) : null;
 
   const manifest: RunManifest = {
     runId,
@@ -160,6 +164,17 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
     configHash: hashFile(config.configPath) ?? '',
     trials,
     ...(concurrency > 1 ? { concurrency } : {}),
+    ...(container && imageId
+      ? {
+          container: {
+            image: container.image,
+            imageId,
+            network: container.network,
+            ...(container.cpus !== undefined ? { cpus: container.cpus } : {}),
+            ...(container.memory ? { memory: container.memory } : {}),
+          },
+        }
+      : {}),
     taskIds: tasks.map((task) => task.id),
     variants: variants.map((variant, index) => ({
       name: variantName(variant),

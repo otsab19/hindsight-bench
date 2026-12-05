@@ -210,7 +210,37 @@ Without the Action, `run --min-pass-rate 0.6` and `compare --fail-on-regression`
 | `gold`        | applies the real fix                     | —                                                  |
 | `noop`        | changes nothing                          | —                                                  |
 
-Agents run with full permissions inside the sandbox. Run on a machine (or container) where that's acceptable. A Docker sandbox is on the [roadmap](PLAN.md#14-milestones).
+Agents run with full permissions inside the sandbox. Run them on a machine where that's acceptable, and put the checks in a container (below).
+
+### Checks in a container
+
+The code an agent writes runs when your checks do. `sandbox.container` runs every check, and `deps.install`, in a throwaway Docker container:
+
+```js
+sandbox: {
+  container: { image: 'node:22-bookworm', cpus: 2, memory: '4g' }, // network: 'none' by default
+  deps: { strategy: 'install', install: 'npm ci' },
+},
+```
+
+- The network is off (`network: 'none'`); the install gets one (`installNetwork: 'bridge'`).
+- The container gets the check's `env`, `CI=true` and `HOME=/tmp`, and none of your environment variables, so API keys stay out.
+- It runs as your user, with the sandbox mounted at its own path: paths in output match yours and nothing it writes belongs to root. A check that times out, or Ctrl-C, removes its container.
+- Install dependencies in it (`strategy: 'install'`): a `node_modules` cloned from macOS holds the wrong native binaries for Linux.
+- Without a network, checks can't clash on ports, so `--concurrency` is safe. The run manifest records the image id.
+
+The agent itself still runs on your machine, with its own CLI and login. To contain it too, make its runner a `docker run` with an image that has the agent installed. For example (Claude Code refuses to skip permissions as root, hence `--user`):
+
+```js
+runners: {
+  'claude-in-docker': {
+    command:
+      'docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ANTHROPIC_API_KEY -v "$PWD:$PWD" -w "$PWD" ' +
+      'my-agent-image claude -p "$(cat {promptFile})" --output-format json --dangerously-skip-permissions',
+    usage: 'claude-json',
+  },
+},
+```
 
 ## Commands
 

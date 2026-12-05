@@ -49,6 +49,14 @@ export interface RunManifest {
   trials: number;
   /** Tasks run at once, when more than one (timings are noisier then). */
   concurrency?: number;
+  /** Where the checks ran, with `sandbox.container`: the image as configured and its id. */
+  container?: {
+    image: string;
+    imageId: string;
+    network: string;
+    cpus?: number;
+    memory?: string;
+  };
   taskIds: string[];
   variants: Array<{
     name: string;

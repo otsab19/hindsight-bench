@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ResolvedConfig } from '../config/load.js';
 import type { RunnerResult } from '../runners/types.js';
+import { execInContainer } from '../sandbox/container.js';
 import { changedSinceBaseline, diffStats, patchSinceBaseline, readFileAt } from '../sandbox/git.js';
 import type { Task } from '../tasks/schema.js';
 import { execShell } from '../util/exec.js';
@@ -143,12 +144,16 @@ export async function gradeSandbox({
     }
 
     for (const combo of matrixCombinations(effectiveMatrix(check.matrix, task.matrix))) {
-      const result = await execShell(expanded.command, {
+      const options = {
         cwd: sandboxDir,
         env: { CI: 'true', ...check.env, ...combo },
         timeoutMs: check.timeoutSec * 1000,
         maxOutputChars: CHECK_OUTPUT_LIMIT,
-      });
+      };
+      const { container } = config.sandbox;
+      const result = container
+        ? await execInContainer(container, expanded.command, options)
+        : await execShell(expanded.command, options);
       const passed = result.exitCode === 0 && !result.timedOut;
       const output = redactSecrets(
         [result.stdout, result.stderr, result.spawnError ?? ''].filter(Boolean).join('\n').trim(),

@@ -60,6 +60,28 @@ export const ConfigSchema = z.object({
       rulesFile: z.string().default('AGENTS.md'),
       /** Files restored from the task's start before grading (test config the agent must not change). */
       protect: z.array(z.string()).default([]),
+      /**
+       * Run the checks, and `deps.install`, in a throwaway Docker container: the agent's code runs
+       * there when the tests do, with no network, limited CPU and memory, and none of your
+       * environment variables. The agent itself still runs on your machine.
+       */
+      container: z
+        .object({
+          /** The image, with what the checks need ("node:22-bookworm", "python:3.12-slim"). */
+          image: z.string().min(1),
+          /** The checks' network: none (default), bridge or host. */
+          network: z.enum(['none', 'bridge', 'host']).default('none'),
+          /** The install command's network: it usually needs one to fetch packages. */
+          installNetwork: z.enum(['none', 'bridge', 'host']).default('bridge'),
+          /** CPUs per container (`docker run --cpus`). */
+          cpus: z.number().positive().optional(),
+          /** Memory per container (`docker run --memory`): "2g", "512m". */
+          memory: z
+            .string()
+            .regex(/^\d+[bkmg]?$/i, 'like "2g" or "512m"')
+            .optional(),
+        })
+        .optional(),
     })
     .prefault({}),
   prompt: z

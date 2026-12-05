@@ -8,6 +8,7 @@ import { compareSection, pct, runReport, seconds, usd } from '../report/markdown
 import { compare, splitByVariant, summarize } from '../report/summary.js';
 import { readRecords, type TrialRecord } from '../results/store.js';
 import { runBench, type Variant, variantName } from '../run.js';
+import { removeLiveContainers } from '../sandbox/container.js';
 import { createSandbox, removeLiveSandboxes, SetupError } from '../sandbox/index.js';
 import { addTask, assertNewTaskId, draftTask } from '../tasks/add.js';
 import { DRAFT_FILE, draftPrompt } from '../tasks/draft.js';
@@ -521,6 +522,7 @@ export function installSignalHandlers(): void {
   ] as const) {
     process.once(signal, () => {
       killRunningProcesses();
+      removeLiveContainers();
       removeLiveSandboxes();
       console.error(red(`\nStopped (${signal}): the agent was killed and its sandbox removed.`));
       process.exit(code);

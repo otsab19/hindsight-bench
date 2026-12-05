@@ -32,5 +32,7 @@ First release: the in-repo prototype as a package.
 - A GitHub Action (`action/`): runs the tasks with the base branch's rules file and the pull request's,
   comments the comparison on the PR, and fails on a significant regression.
 - `run --results-dir <dir>`: write results somewhere other than the config's results folder.
+- `sandbox.container`: checks and the install run in a throwaway Docker container, with no network,
+  CPU and memory limits, and none of your environment variables; the manifest records the image id.
 - `task add --draft-prompt`: an agent drafts the prompt from the commit message and the hidden tests, in an
   empty folder; the draft is checked for spoilers.

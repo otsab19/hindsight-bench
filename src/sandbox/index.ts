@@ -5,11 +5,11 @@ import path from 'node:path';
 import type { ResolvedConfig } from '../config/load.js';
 import type { Task } from '../tasks/schema.js';
 import { execShell } from '../util/exec.js';
+import { execInContainer } from './container.js';
+import { SetupError } from './errors.js';
 import { exportCommit, initBaseline } from './git.js';
 
-export class SetupError extends Error {
-  override name = 'SetupError';
-}
+export { SetupError };
 
 export interface Sandbox {
   dir: string;
@@ -119,7 +119,15 @@ export async function createSandbox({
       writeGitExcludes(dir, prepared);
       if (!deps.install)
         throw new SetupError('sandbox.deps.install is required with strategy "install".');
-      const installed = await execShell(deps.install, { cwd: dir, timeoutMs: 20 * 60_000 });
+      const { container } = config.sandbox;
+      const timeoutMs = 20 * 60_000;
+      const installed = container
+        ? await execInContainer(container, deps.install, {
+            cwd: dir,
+            timeoutMs,
+            network: container.installNetwork,
+          })
+        : await execShell(deps.install, { cwd: dir, timeoutMs });
       if (installed.exitCode !== 0) {
         throw new SetupError(
           `"${deps.install}" failed:\n${installed.stderr || installed.stdout || installed.spawnError}`,

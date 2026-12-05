@@ -47,3 +47,12 @@ jobs:
           node "$GITHUB_WORKSPACE/dist/cli.js" validate --repeat 2 --concurrency 3
           node "$GITHUB_WORKSPACE/dist/cli.js" run --runner gold --min-pass-rate 1
           test -s bench/results/*.html
+      - name: Demo repository validates with its checks in Docker, network off
+        if: runner.os == 'Linux'
+        run: |
+          cd "$RUNNER_TEMP/demo"
+          cat > hindsight.container.mjs <<'JS'
+          import base from './hindsight.config.mjs';
+          export default { ...base, sandbox: { container: { image: 'node:22-alpine', memory: '512m', cpus: 1 } } };
+          JS
+          node "$GITHUB_WORKSPACE/dist/cli.js" validate --config hindsight.container.mjs --concurrency 3
