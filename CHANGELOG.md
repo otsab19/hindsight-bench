@@ -16,7 +16,8 @@ First release: the in-repo prototype as a package.
 - `hindsight task suggest`: past fix commits that change tests and code, smallest first.
 - Prompt checks in `validate` and `task add --prompt`: spoilers, missing contracts, the TODO placeholder.
 - `run --variants <file>`: several variants on the same tasks in one run; reports and `compare` per variant.
-- A paired-bootstrap 95% interval for the pass-rate change; changes are measured on shared tasks only.
+- Paired-bootstrap 95% intervals for the pass-rate change and the cost per solved task; changes are
+  measured on shared tasks only.
 - Config `prices`: cost estimated from tokens for agents that don't report it, marked as estimated.
 - A self-contained HTML report (`run` writes it; `report --html`).
 - Ctrl-C stops the agent and removes its sandbox.

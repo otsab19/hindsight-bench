@@ -26,7 +26,15 @@ export { BUILT_IN_RUNNERS, getRunner } from './runners/index.js';
 export type { Runner, RunnerContext, RunnerResult, Usage } from './runners/types.js';
 export { estimateCost, type Price } from './runners/usage.js';
 export { createSandbox, type Sandbox, SetupError } from './sandbox/index.js';
-export { bootstrapMeanDiff, mcnemarExact, passAtK, wilsonInterval } from './stats/index.js';
+export {
+  type BootstrapOptions,
+  bootstrapCostRatio,
+  bootstrapInterval,
+  bootstrapMeanDiff,
+  mcnemarExact,
+  passAtK,
+  wilsonInterval,
+} from './stats/index.js';
 export { addTask, draftTask } from './tasks/add.js';
 export { lintTask, type TaskWarning } from './tasks/lint.js';
 export { loadTasks, selectTasks, TasksError } from './tasks/load.js';

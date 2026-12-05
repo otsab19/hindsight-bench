@@ -10,7 +10,13 @@ import { htmlReport } from '../src/report/html.js';
 import { compare, summarize } from '../src/report/summary.js';
 import type { TrialRecord } from '../src/results/store.js';
 import { estimateCost, parseClaudeJson, parseCodexJsonl } from '../src/runners/usage.js';
-import { bootstrapMeanDiff, mcnemarExact, passAtK, wilsonInterval } from '../src/stats/index.js';
+import {
+  bootstrapCostRatio,
+  bootstrapMeanDiff,
+  mcnemarExact,
+  passAtK,
+  wilsonInterval,
+} from '../src/stats/index.js';
 import { fromLegacyTask, TaskSchema } from '../src/tasks/schema.js';
 import { shellQuote } from '../src/util/exec.js';
 import { globToRegExp, matchesAny } from '../src/util/glob.js';
@@ -173,6 +179,36 @@ describe('statistics', () => {
     expect(bootstrapMeanDiff([{ base: 0, next: 1 }])).toBeNull();
   });
 
+  it('bootstrap interval for the cost ratio: brackets it, and gives up when too little was solved', () => {
+    // Every task solved in both runs; the new run costs 2× on each.
+    const doubled = Array.from({ length: 10 }, (_, i) => ({
+      baseCost: 1 + i,
+      basePasses: 1,
+      nextCost: 2 * (1 + i),
+      nextPasses: 1,
+    }));
+    expect(bootstrapCostRatio(doubled)).toEqual({ low: 2, high: 2 });
+    // Costs that vary by task: the interval holds the observed ratio, 1.5.
+    const mixed = Array.from({ length: 12 }, (_, i) => ({
+      baseCost: 1,
+      basePasses: 1,
+      nextCost: i % 2 === 0 ? 1 : 2,
+      nextPasses: 1,
+    }));
+    const interval = bootstrapCostRatio(mixed);
+    expect(interval?.low).toBeLessThan(1.5);
+    expect(interval?.high).toBeGreaterThan(1.5);
+    expect(interval?.low).toBeGreaterThan(1);
+    // The baseline solved one task in ten: most resamples have nothing solved, so no interval.
+    const rare = Array.from({ length: 10 }, (_, i) => ({
+      baseCost: 1,
+      basePasses: i === 0 ? 1 : 0,
+      nextCost: 1,
+      nextPasses: 1,
+    }));
+    expect(bootstrapCostRatio(rare)).toBeNull();
+  });
+
   it('pass@k', () => {
     expect(passAtK(3, 0, 1)).toBe(0);
     expect(passAtK(3, 3, 1)).toBe(1);
@@ -315,6 +351,21 @@ describe('summaries and comparisons', () => {
     expect(result.verdict).toMatch(
       /^Better: \+100 pts pass rate \(95% CI \+100\.\.\+100\) on 9 shared tasks/,
     );
+  });
+
+  it('gives the cost change with an interval when both runs solved enough', () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `t${i}`);
+    const base = ids.map((id) => record(id, true));
+    const pricier = ids.map((id, i) =>
+      record(id, true, {
+        usage: { ...record(id, true).usage, costUsd: i % 2 === 0 ? 0.5 : 1 },
+      }),
+    );
+    const result = compare(base, pricier);
+    expect(result.costPerSolvedRatio).toBeCloseTo(1.5);
+    expect(result.costPerSolvedRatioInterval?.low).toBeLessThan(1.5);
+    expect(result.costPerSolvedRatioInterval?.high).toBeGreaterThan(1.5);
+    expect(result.verdict).toMatch(/1\.50× cost per solved task \(95% CI 1\.\d\d\.\.\d\.\d\d×\)/);
   });
 });
 

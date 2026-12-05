@@ -1,5 +1,6 @@
 import type { TrialRecord } from '../results/store.js';
 import {
+  bootstrapCostRatio,
   bootstrapMeanDiff,
   mcnemarExact,
   median,
@@ -145,6 +146,8 @@ export interface Comparison {
   direction: 'better' | 'worse' | 'same';
   /** Cost per solved attempt, next ÷ base, on the shared tasks. */
   costPerSolvedRatio: number | null;
+  /** 95% paired-bootstrap interval for `costPerSolvedRatio` (over tasks); null when too few solved. */
+  costPerSolvedRatioInterval: { low: number; high: number } | null;
   verdict: string;
 }
 
@@ -184,6 +187,18 @@ export function compare(
     sharedBase.costPerSolvedTaskUsd && sharedNext.costPerSolvedTaskUsd
       ? sharedNext.costPerSolvedTaskUsd / sharedBase.costPerSolvedTaskUsd
       : null;
+  const baseTasks = new Map(sharedBase.tasks.map((task) => [task.taskId, task]));
+  const costPerSolvedRatioInterval =
+    costPerSolvedRatio === null
+      ? null
+      : bootstrapCostRatio(
+          sharedNext.tasks.map((task) => ({
+            baseCost: baseTasks.get(task.taskId)?.costUsd ?? 0,
+            basePasses: baseTasks.get(task.taskId)?.passes ?? 0,
+            nextCost: task.costUsd ?? 0,
+            nextPasses: task.passes,
+          })),
+        );
   const direction =
     fixed.length > regressed.length ? 'better' : fixed.length < regressed.length ? 'worse' : 'same';
   const significant = pValue < alpha && direction !== 'same';
@@ -194,7 +209,11 @@ export function compare(
       : ''
   }`;
   const costText = costPerSolvedRatio
-    ? `, ${costPerSolvedRatio.toFixed(2)}× cost per solved task`
+    ? `, ${costPerSolvedRatio.toFixed(2)}× cost per solved task${
+        costPerSolvedRatioInterval
+          ? ` (95% CI ${costPerSolvedRatioInterval.low.toFixed(2)}..${costPerSolvedRatioInterval.high.toFixed(2)}×)`
+          : ''
+      }`
     : '';
   const flips = `${fixed.length} fixed, ${regressed.length} regressed`;
   const onShared =
@@ -218,6 +237,7 @@ export function compare(
     significant,
     direction,
     costPerSolvedRatio,
+    costPerSolvedRatioInterval,
     verdict,
   };
 }

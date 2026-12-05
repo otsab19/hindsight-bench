@@ -64,28 +64,80 @@ function seededRandom(seed: number): () => number {
   };
 }
 
+export interface BootstrapOptions {
+  iterations?: number;
+  confidence?: number;
+  seed?: number;
+}
+
 /**
- * Paired bootstrap interval for the mean change `next - base` over items (tasks): resample the
- * items with replacement and take the percentiles of the mean change. Seeded, so reports are
- * reproducible.
+ * Bootstrap percentile interval for any statistic over items (tasks): resample the items with
+ * replacement, compute the statistic on each resample, take the percentiles. A resample where the
+ * statistic is undefined (`null`: a ratio with nothing solved) is skipped; when more than 10% are,
+ * the interval would describe a different question, so the answer is `null`, as it is under two
+ * items. Seeded, so reports are reproducible.
  */
-export function bootstrapMeanDiff(
-  pairs: Array<{ base: number; next: number }>,
-  { iterations = 4_000, confidence = 0.95, seed = 1 } = {},
+export function bootstrapInterval<T>(
+  items: readonly T[],
+  statistic: (sample: T[]) => number | null,
+  { iterations = 4_000, confidence = 0.95, seed = 1 }: BootstrapOptions = {},
 ): { low: number; high: number } | null {
-  if (pairs.length < 2) return null;
+  if (items.length < 2) return null;
   const random = seededRandom(seed);
-  const diffs = pairs.map((pair) => pair.next - pair.base);
-  const means: number[] = [];
+  const values: number[] = [];
+  const sample: T[] = new Array(items.length);
   for (let i = 0; i < iterations; i += 1) {
-    let sum = 0;
-    for (let j = 0; j < diffs.length; j += 1)
-      sum += diffs[Math.floor(random() * diffs.length)] as number;
-    means.push(sum / diffs.length);
+    for (let j = 0; j < items.length; j += 1)
+      sample[j] = items[Math.floor(random() * items.length)] as T;
+    const value = statistic(sample);
+    if (value !== null && Number.isFinite(value)) values.push(value);
   }
-  means.sort((a, b) => a - b);
+  if (values.length < iterations * 0.9) return null;
+  values.sort((a, b) => a - b);
   const tail = (1 - confidence) / 2;
   const at = (q: number) =>
-    means[Math.min(means.length - 1, Math.max(0, Math.floor(q * means.length)))] as number;
+    values[Math.min(values.length - 1, Math.max(0, Math.floor(q * values.length)))] as number;
   return { low: at(tail), high: at(1 - tail) };
+}
+
+/** Paired bootstrap interval for the mean change `next - base` over items (tasks). */
+export function bootstrapMeanDiff(
+  pairs: Array<{ base: number; next: number }>,
+  options: BootstrapOptions = {},
+): { low: number; high: number } | null {
+  const diffs = pairs.map((pair) => pair.next - pair.base);
+  return bootstrapInterval(
+    diffs,
+    (sample) => sample.reduce((sum, diff) => sum + diff, 0) / sample.length,
+    options,
+  );
+}
+
+/**
+ * Paired bootstrap interval for the change in cost per solved attempt, as a ratio next ÷ base:
+ * each item is one task's total cost and passed attempts in both runs. Resamples where either side
+ * solved nothing or cost nothing are undefined (see `bootstrapInterval`).
+ */
+export function bootstrapCostRatio(
+  tasks: Array<{ baseCost: number; basePasses: number; nextCost: number; nextPasses: number }>,
+  options: BootstrapOptions = {},
+): { low: number; high: number } | null {
+  return bootstrapInterval(
+    tasks,
+    (sample) => {
+      let baseCost = 0;
+      let basePasses = 0;
+      let nextCost = 0;
+      let nextPasses = 0;
+      for (const task of sample) {
+        baseCost += task.baseCost;
+        basePasses += task.basePasses;
+        nextCost += task.nextCost;
+        nextPasses += task.nextPasses;
+      }
+      if (basePasses === 0 || nextPasses === 0 || baseCost === 0) return null;
+      return nextCost / nextPasses / (baseCost / basePasses);
+    },
+    options,
+  );
 }

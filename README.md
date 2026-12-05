@@ -38,7 +38,7 @@ npx hindsight-bench run --runner claude-code --model sonnet --trials 3 \
   --rules AGENTS.v2.md --compare bench/results/<baseline>.jsonl
 ```
 
-`run` prints a line per attempt and writes `bench/results/<run>.jsonl` (one record per attempt), a Markdown report for PR comments and a self-contained HTML report next to it. `--compare` adds which tasks flipped (fixed / regressed), the pass-rate change with a 95% interval, the cost change, and an exact McNemar test, so you know whether a difference is real or noise.
+`run` prints a line per attempt and writes `bench/results/<run>.jsonl` (one record per attempt), a Markdown report for PR comments and a self-contained HTML report next to it. `--compare` adds which tasks flipped (fixed / regressed), the pass-rate change and the cost change with 95% intervals, and an exact McNemar test, so you know whether a difference is real or noise.
 
 Ctrl-C stops the agent too, and removes the unfinished attempt's sandbox; finished attempts are already in the JSONL.
 
@@ -158,7 +158,7 @@ npx hindsight-bench compare bench/results/<run>.jsonl   # each variant against t
 
 The first variant is the baseline. Rules paths are relative to the variants file. For completion in your editor, map the file to `node_modules/hindsight-bench/schema/variants.schema.json` in its JSON schema settings.
 
-**Reading a comparison.** _Significant_ is an exact McNemar test on the tasks that flipped (solved in one variant, not the other). The interval on the pass-rate change is a paired bootstrap over tasks. They answer slightly different questions and can disagree near the line; with few tasks, add tasks rather than trials.
+**Reading a comparison.** _Significant_ is an exact McNemar test on the tasks that flipped (solved in one variant, not the other). The intervals on the pass-rate change and on the cost per solved task (a ratio, next ÷ base) are paired bootstraps over tasks; the cost interval is left out when too few tasks were solved to resample. They answer slightly different questions and can disagree near the line; with few tasks, add tasks rather than trials.
 
 ## Runners
 
