@@ -9,7 +9,8 @@ import { compare, splitByVariant, summarize } from '../report/summary.js';
 import { readRecords, type TrialRecord } from '../results/store.js';
 import { runBench, type Variant, variantName } from '../run.js';
 import { createSandbox, removeLiveSandboxes, SetupError } from '../sandbox/index.js';
-import { addTask, draftTask } from '../tasks/add.js';
+import { addTask, assertNewTaskId, draftTask } from '../tasks/add.js';
+import { DRAFT_FILE, draftPrompt } from '../tasks/draft.js';
 import { lintTask } from '../tasks/lint.js';
 import { loadTasks, saveTasks, selectTasks, TasksError } from '../tasks/load.js';
 import { TaskSchema } from '../tasks/schema.js';
@@ -72,6 +73,8 @@ validate
 
 task add <fix-commit>
   --id <id> --title <text> --category <name> --tests a,b --prompt <text>
+  --draft-prompt            Have an agent draft the prompt from the commit message and tests
+  --runner <name> --model   The agent that drafts it (default claude-code)
 
 task suggest
   --since <date>            Only commits since then ("6.months", "2026-01-01")
@@ -149,10 +152,17 @@ async function cmdTaskAdd(args: string[]) {
       category: { type: 'string' },
       tests: { type: 'string' },
       prompt: { type: 'string' },
+      'draft-prompt': { type: 'boolean' },
+      runner: { type: 'string' },
+      model: { type: 'string' },
     },
   });
   const fix = positionals[0];
   if (!fix) throw new UsageError('Which commit fixed the bug? hindsight task add <fix-commit>');
+  const draft = values['draft-prompt'] ?? false;
+  if (draft && values.prompt) throw new UsageError('Use --prompt or --draft-prompt, not both.');
+  if (!draft && (values.runner || values.model))
+    throw new UsageError('--runner and --model choose the agent for --draft-prompt.');
   const config = await loadConfig(values.config ? { configPath: values.config } : {});
   const tests = list(values.tests);
   const task = draftTask(config, {
@@ -163,14 +173,35 @@ async function cmdTaskAdd(args: string[]) {
     ...(tests ? { tests } : {}),
     ...(values.prompt ? { prompt: values.prompt } : {}),
   });
+  let warnings: Array<{ message: string }> = [];
+  if (draft) {
+    // Checked first: drafting costs tokens, a taken id would waste them.
+    assertNewTaskId(config, task.id);
+    const runner = values.runner ?? 'claude-code';
+    console.log(dim(`Drafting the prompt with ${runner}…`));
+    const drafted = await draftPrompt(config, TaskSchema.parse(task), {
+      runner,
+      ...(values.model ? { model: values.model } : {}),
+    });
+    task.prompt = drafted.prompt;
+    warnings = drafted.warnings;
+    const cost = drafted.usage.costUsd !== null ? dim(` (${usd(drafted.usage.costUsd)})`) : '';
+    console.log(
+      `${green('drafted')} ${DRAFT_FILE}${cost}:\n\n  ${drafted.prompt.replaceAll('\n', '\n  ')}\n`,
+    );
+  } else if (values.prompt) {
+    warnings = lintTask(config, TaskSchema.parse(task));
+  }
   addTask(config, task);
   console.log(
     `${green('added')} ${task.id}: ${task.preFix} → ${task.fix}, hidden tests: ${task.hiddenTests.join(', ')}`,
   );
-  if (values.prompt) {
-    for (const warning of lintTask(config, TaskSchema.parse(task)))
-      console.log(`${yellow('warning')} ${warning.message}`);
-  } else {
+  for (const warning of warnings) console.log(`${yellow('warning')} ${warning.message}`);
+  if (draft) {
+    console.log(
+      `${yellow('review')} the drafted prompt in ${path.relative(process.cwd(), config.tasksPath)}, then run ${bold(`hindsight validate --tasks ${task.id}`)}`,
+    );
+  } else if (!values.prompt) {
     console.log(
       `${yellow('edit')} its prompt in ${path.relative(process.cwd(), config.tasksPath)}, then run ${bold(`hindsight validate --tasks ${task.id}`)}`,
     );

@@ -24,6 +24,11 @@ export function commitSubject(repoDir: string, ref: string): string {
   return git(repoDir, ['log', '-1', '--format=%s', ref]).trim();
 }
 
+/** A commit's whole message: subject and body. */
+export function commitMessage(repoDir: string, ref: string): string {
+  return git(repoDir, ['log', '-1', '--format=%B', ref]).trim();
+}
+
 export function headCommit(repoDir: string): string | null {
   const result = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' });
   return result.status === 0 ? result.stdout.trim() : null;

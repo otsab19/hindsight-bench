@@ -24,7 +24,7 @@ results/   one JSONL line per trial, appended at once, plus a manifest
 report/    summary.ts (stats, compare), markdown.ts, html.ts
 ```
 
-`validate.ts` is `runBench` with the `noop` runner (must fail) and the `gold` runner (the real fix, must pass). `tasks/` holds the task schema, `task add`, `task suggest` and `lintTask` (spoiler and missing-contract warnings). `action/` is the GitHub Action: `action.yml` maps inputs to `HB_*` variables and `run.sh` holds the logic, which `test/action.test.ts` runs against a fake `gh`; keep it `shellcheck`-clean. A new input goes in `action.yml`, `run.sh` and the README's input list.
+`validate.ts` is `runBench` with the `noop` runner (must fail) and the `gold` runner (the real fix, must pass). `tasks/` holds the task schema, `task add`, `task suggest`, `lintTask` (spoiler and missing-contract warnings) and `draftPrompt`, which never shows the drafting agent the fix's code or file list. `action/` is the GitHub Action: `action.yml` maps inputs to `HB_*` variables and `run.sh` holds the logic, which `test/action.test.ts` runs against a fake `gh`; keep it `shellcheck`-clean. A new input goes in `action.yml`, `run.sh` and the README's input list.
 
 ## Integrity invariants
 

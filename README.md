@@ -137,6 +137,8 @@ Test presets take `{ tests: 'regression' }`, `args`, `matrix` and `timeoutSec`. 
 
 **Writing a good prompt.** Describe the problem the way a teammate would report it, and name the public API involved. Never describe the fix. If the hidden tests import something the fix added, the prompt must name that contract, or the task is impossible rather than hard. `validate` and `task add --prompt` warn about both.
 
+`task add <fix> --draft-prompt` has an agent draft the prompt (`--runner`, default `claude-code`; `--model`). It works in an empty folder and sees the commit message, the hidden tests and the names the tests need, never the fix's code. The draft is checked for spoilers like any prompt; read it before you validate.
+
 `task suggest` lists main-line commits that look like fixes (`fix`, `bug`, `closes #12`…) and change both test files and code, smallest first: small, focused fixes make the fairest tasks. `--since 6.months`, `--limit`, and `--any-message` for commits whose message doesn't say "fix".
 
 ## Comparing variants
@@ -215,7 +217,7 @@ Agents run with full permissions inside the sandbox. Run on a machine (or contai
 ```text
 init                      starter config, tasks file and .gitignore rule
 task suggest              past fixes that would make good tasks (--since, --limit, --any-message)
-task add <fix-commit>     a task from a fix commit (--tests, --id, --title, --category, --prompt)
+task add <fix-commit>     a task from a fix commit (--tests, --id, --title, --category, --prompt, --draft-prompt)
 validate                  noop must fail, gold must pass; prompt warnings (--repeat n, --mark-flaky, --concurrency n)
 run --runner <name>       --model --rules --trials --concurrency --tasks --limit --timeout-sec --max-budget-usd
                           --arg (extra agent args) --compare <base.jsonl> --min-pass-rate (CI) --keep-sandboxes
@@ -228,7 +230,7 @@ sandbox <task-id>         make a task's sandbox and keep it, to try it by hand
 
 Exit codes: 0 success; 1 a broken task, a pass rate under `--min-pass-rate`, or a significant regression with `--fail-on-regression`; 2 a usage or config error; 130 interrupted.
 
-There's also a library API: `runBench`, `validateTasks`, `gradeSandbox`, `compare`, `summarize`, `runReport`, `htmlReport`, `suggestTasks`, `lintTask`, `loadVariants`, `redactSecrets`, `presets` and `defineConfig`.
+There's also a library API: `runBench`, `validateTasks`, `gradeSandbox`, `compare`, `summarize`, `runReport`, `htmlReport`, `suggestTasks`, `lintTask`, `draftPrompt`, `loadVariants`, `redactSecrets`, `presets` and `defineConfig`.
 
 ## How this differs from SWE-bench
 

@@ -1,8 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { main } from '../src/cli/main.js';
+import { draftingPrompt, draftPrompt } from '../src/tasks/draft.js';
 import { lintTask } from '../src/tasks/lint.js';
+import { loadTasks } from '../src/tasks/load.js';
 import { TaskSchema } from '../src/tasks/schema.js';
 import { suggestTasks } from '../src/tasks/suggest.js';
-import { jsSlugRepo, makeRepo, testConfig } from './helpers.js';
+import { agentScript, jsSlugRepo, makeRepo, testConfig } from './helpers.js';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -76,6 +81,124 @@ describe('lintTask', () => {
       }),
     );
     expect(named).toEqual([]);
+  });
+});
+
+describe('draftPrompt', () => {
+  /** The slug repo with a fake drafting agent that writes `draft` and records what it saw. */
+  function drafting(draft: string | null) {
+    const fixture = jsSlugRepo();
+    cleanups.push(fixture.repo.cleanup);
+    const { dir } = fixture.repo;
+    const seen = path.join(dir, '..', `${path.basename(dir)}-seen.json`);
+    cleanups.push(() => fs.rmSync(seen, { force: true }));
+    const agent = agentScript(
+      dir,
+      'drafter',
+      `import fs from 'node:fs';
+const prompt = fs.readFileSync(process.argv[2], 'utf8');
+fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ prompt, files: fs.readdirSync('.') }));
+const draft = ${JSON.stringify(draft)};
+if (draft !== null) fs.writeFileSync('TASK_PROMPT.md', draft);`,
+    );
+    const config = testConfig(dir, {
+      checks: CHECKS,
+      gold: { ignore: ['docs/'] },
+      runners: { drafter: { command: `${agent} {promptFile}` } },
+    });
+    const task = TaskSchema.parse({ ...fixture.task, prompt: 'TODO' });
+    const saw = () =>
+      JSON.parse(fs.readFileSync(seen, 'utf8')) as { prompt: string; files: string[] };
+    return { config, task, saw, fixture };
+  }
+
+  it('drafts in an empty folder from the commit message and the tests, never the fix', async () => {
+    const { config, task, saw } = drafting(
+      '```\nslug("Hello World") returns "Hello-World"; links need "hello-world".\n```\n',
+    );
+    const result = await draftPrompt(config, task, { runner: 'drafter' });
+    expect(result.prompt).toBe(
+      'slug("Hello World") returns "Hello-World"; links need "hello-world".',
+    );
+    expect(result.warnings).toEqual([]);
+    const { prompt, files } = saw();
+    expect(files).toEqual(['.git']);
+    expect(prompt).toContain('fix: slugs are lower case');
+    expect(prompt).toContain('<file path="test/slug.test.mjs">');
+    expect(prompt).toContain("assert.equal(slug('Hello World'), 'hello-world')");
+    expect(prompt).toContain('Everything the tests use already exists before the fix.');
+    // The fix's code and files are what the drafter must not see.
+    expect(prompt).not.toContain('toLowerCase');
+    expect(prompt).not.toContain('docs/changelog.md');
+  });
+
+  it('checks the draft for spoilers, and says when the agent wrote nothing', async () => {
+    const spoiler = drafting('Call toLowerCase in slug.');
+    const result = await draftPrompt(spoiler.config, spoiler.task, { runner: 'drafter' });
+    expect(result.warnings.map((warning) => warning.kind)).toEqual(['spoiler']);
+
+    const silent = drafting(null);
+    await expect(draftPrompt(silent.config, silent.task, { runner: 'drafter' })).rejects.toThrow(
+      /wrote no TASK_PROMPT\.md/,
+    );
+    await expect(draftPrompt(silent.config, silent.task, { runner: 'nobody' })).rejects.toThrow(
+      /Unknown runner "nobody"/,
+    );
+  });
+
+  it('asks the drafter to name the contract the tests need', () => {
+    const repo = makeRepo();
+    cleanups.push(repo.cleanup);
+    const preFix = repo.commit({ 'src/price.js': 'export const price = (n) => n;\n' }, 'start');
+    const fix = repo.commit(
+      {
+        'src/money.js': 'export const formatCents = (n) => (n / 100).toFixed(2);\n',
+        'test/money.test.mjs':
+          "import { formatCents } from '../src/money.js';\nformatCents(129);\n",
+      },
+      'fix: show cents',
+    );
+    const config = testConfig(repo.dir, { checks: CHECKS });
+    const task = TaskSchema.parse({
+      id: 'cents',
+      title: 'Cents',
+      preFix,
+      fix,
+      hiddenTests: ['test/money.test.mjs'],
+      prompt: 'TODO',
+    });
+    expect(draftingPrompt(config, task)).toContain(
+      "The tests use names that don't exist before the fix: `formatCents`, `src/money.js`.",
+    );
+  });
+
+  it('task add --draft-prompt saves the drafted prompt for review', async () => {
+    const { config, fixture } = drafting('slug("Hello World") keeps capitals; it must not.');
+    const configPath = path.join(fixture.repo.dir, 'hindsight.config.json');
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        tasks: 'bench/tasks.json',
+        checks: CHECKS,
+        runners: { drafter: { command: config.runners.drafter?.command } },
+      }),
+    );
+    const output: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...args) => output.push(args.join(' ')));
+    cleanups.push(() => vi.restoreAllMocks());
+    await main([
+      'task',
+      'add',
+      fixture.fix,
+      '--config',
+      configPath,
+      '--draft-prompt',
+      '--runner',
+      'drafter',
+    ]);
+    const [saved] = loadTasks(path.join(fixture.repo.dir, 'bench/tasks.json'));
+    expect(saved?.prompt).toBe('slug("Hello World") keeps capitals; it must not.');
+    expect(output.join('\n')).toMatch(/review.*the drafted prompt/);
   });
 });
 

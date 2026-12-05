@@ -35,8 +35,9 @@ export {
   passAtK,
   wilsonInterval,
 } from './stats/index.js';
-export { addTask, draftTask } from './tasks/add.js';
-export { lintTask, type TaskWarning } from './tasks/lint.js';
+export { addTask, assertNewTaskId, draftTask } from './tasks/add.js';
+export { DRAFT_FILE, type DraftResult, draftingPrompt, draftPrompt } from './tasks/draft.js';
+export { fixContract, lintTask, type TaskWarning } from './tasks/lint.js';
 export { loadTasks, selectTasks, TasksError } from './tasks/load.js';
 export { type Task, type TaskInput, TaskSchema, TasksFileSchema } from './tasks/schema.js';
 export { type Suggestion, suggestTasks } from './tasks/suggest.js';

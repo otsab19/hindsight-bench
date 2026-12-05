@@ -51,6 +51,56 @@ function presentAt(repoDir: string, ref: string, words: string[]): Set<string> {
 
 const stem = (file: string) => path.posix.basename(file).replace(/\.[^.]+$/, '');
 
+interface FixAnalysis {
+  /** Identifiers the fix's code adds that appear nowhere in the repository before it. */
+  newWords: string[];
+  /** Files the fix's code adds (tests and ignored files left out). */
+  addedFiles: string[];
+  testText: string;
+  testWords: Set<string>;
+}
+
+function analyzeFix(config: ResolvedConfig, task: Task): FixAnalysis {
+  const hidden = new Set(task.hiddenTests);
+  const goldFiles = commitFiles(config.repoDir, task.fix).filter(
+    (file) =>
+      file.status !== 'D' &&
+      !hidden.has(file.path) &&
+      !matchesAny(file.path, config.gold.ignore) &&
+      !matchesAny(file.path, config.testFiles),
+  );
+  const added = new Set<string>();
+  for (const file of goldFiles) {
+    for (const word of identifiers(addedLines(config.repoDir, task.fix, file.path)))
+      added.add(word);
+  }
+  const existing = presentAt(config.repoDir, task.preFix, [...added]);
+  const testText = task.hiddenTests
+    .map((file) => readFileAt(config.repoDir, task.fix, file)?.toString('utf8') ?? '')
+    .join('\n');
+  return {
+    newWords: [...added].filter((word) => !existing.has(word)),
+    addedFiles: goldFiles.filter((file) => file.status === 'A').map((file) => file.path),
+    testText,
+    testWords: identifiers(testText),
+  };
+}
+
+const importedByTests = (fix: FixAnalysis, file: string) =>
+  fix.testWords.has(stem(file)) || fix.testText.includes(file);
+
+/**
+ * The contract a prompt must name: what the hidden tests use that only the fix adds (identifiers
+ * and new files). Without it in the prompt, no agent can pass.
+ */
+export function fixContract(config: ResolvedConfig, task: Task): string[] {
+  const fix = analyzeFix(config, task);
+  return [
+    ...fix.newWords.filter((word) => fix.testWords.has(word)),
+    ...fix.addedFiles.filter((file) => importedByTests(fix, file)),
+  ];
+}
+
 /**
  * Check a task's prompt against its fix, before an agent ever sees it:
  *
@@ -71,35 +121,15 @@ export function lintTask(config: ResolvedConfig, task: Task): TaskWarning[] {
     });
   }
 
-  const hidden = new Set(task.hiddenTests);
-  const goldFiles = commitFiles(config.repoDir, task.fix).filter(
-    (file) =>
-      file.status !== 'D' &&
-      !hidden.has(file.path) &&
-      !matchesAny(file.path, config.gold.ignore) &&
-      !matchesAny(file.path, config.testFiles),
-  );
-  const added = new Set<string>();
-  for (const file of goldFiles) {
-    for (const word of identifiers(addedLines(config.repoDir, task.fix, file.path)))
-      added.add(word);
-  }
-  const existing = presentAt(config.repoDir, task.preFix, [...added]);
-  const newWords = [...added].filter((word) => !existing.has(word));
-
-  const testText = task.hiddenTests
-    .map((file) => readFileAt(config.repoDir, task.fix, file)?.toString('utf8') ?? '')
-    .join('\n');
-  const testWords = identifiers(testText);
+  const fix = analyzeFix(config, task);
   const promptWords = identifiers(task.prompt);
-
-  const spoilers = newWords.filter((word) => promptWords.has(word) && !testWords.has(word));
-  const contract = newWords.filter((word) => testWords.has(word) && !promptWords.has(word));
-  for (const file of goldFiles.filter((f) => f.status === 'A')) {
-    const named = task.prompt.includes(file.path) || promptWords.has(stem(file.path));
-    const imported = testWords.has(stem(file.path)) || testText.includes(file.path);
-    if (named && !imported) spoilers.push(file.path);
-    if (imported && !named) contract.push(file.path);
+  const spoilers = fix.newWords.filter((word) => promptWords.has(word) && !fix.testWords.has(word));
+  const contract = fix.newWords.filter((word) => fix.testWords.has(word) && !promptWords.has(word));
+  for (const file of fix.addedFiles) {
+    const named = task.prompt.includes(file) || promptWords.has(stem(file));
+    const imported = importedByTests(fix, file);
+    if (named && !imported) spoilers.push(file);
+    if (imported && !named) contract.push(file);
   }
 
   if (spoilers.length > 0) {

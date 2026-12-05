@@ -57,20 +57,23 @@ export function draftTask(config: ResolvedConfig, options: DraftOptions): TaskIn
   };
 }
 
+function existingEntries(config: ResolvedConfig): unknown[] {
+  if (!fs.existsSync(config.tasksPath)) return [];
+  const raw = JSON.parse(fs.readFileSync(config.tasksPath, 'utf8'));
+  return Array.isArray(raw) ? raw : (raw.tasks ?? []);
+}
+
+/** Throw when the tasks file already has a task with this id. */
+export function assertNewTaskId(config: ResolvedConfig, id: string): void {
+  const taken = existingEntries(config).some(
+    (entry) => (fromLegacyTask(entry as Record<string, unknown>) as { id?: string }).id === id,
+  );
+  if (taken)
+    throw new TasksError(`A task with id "${id}" already exists. Pass --id to name this one.`);
+}
+
 /** Add a drafted task to the tasks file (created if missing). */
 export function addTask(config: ResolvedConfig, task: TaskInput): void {
-  let existing: unknown[] = [];
-  if (fs.existsSync(config.tasksPath)) {
-    const raw = JSON.parse(fs.readFileSync(config.tasksPath, 'utf8'));
-    existing = Array.isArray(raw) ? raw : (raw.tasks ?? []);
-  }
-  if (
-    existing.some(
-      (entry) =>
-        (fromLegacyTask(entry as Record<string, unknown>) as { id?: string }).id === task.id,
-    )
-  ) {
-    throw new TasksError(`A task with id "${task.id}" already exists. Pass --id to name this one.`);
-  }
-  saveTasks(config.tasksPath, [...existing, task]);
+  assertNewTaskId(config, task.id);
+  saveTasks(config.tasksPath, [...existingEntries(config), task]);
 }
