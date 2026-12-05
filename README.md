@@ -42,6 +42,8 @@ npx hindsight-bench run --runner claude-code --model sonnet --trials 3 \
 
 Ctrl-C stops the agent too, and removes the unfinished attempt's sandbox; finished attempts are already in the JSONL.
 
+`--concurrency 3` runs three tasks at once (and so at most three agents); one task's variants and trials still run one after another, under the same conditions. Use it when your checks don't share a fixed port, a database or a cache folder, and expect noisier timings. The manifest records it.
+
 ### Try it on the demo
 
 The repository ships a script that builds a small project whose history holds six realistic bugs (a cent lost to floating point, an off-by-one page, a debounce that fires every time, events on the wrong day, a missing ownership check, a leaked listener), each fixed with a test:
@@ -176,8 +178,8 @@ Agents run with full permissions inside the sandbox. Run on a machine (or contai
 init                      starter config, tasks file and .gitignore rule
 task suggest              past fixes that would make good tasks (--since, --limit, --any-message)
 task add <fix-commit>     a task from a fix commit (--tests, --id, --title, --category, --prompt)
-validate                  noop must fail, gold must pass; prompt warnings (--repeat n, --mark-flaky)
-run --runner <name>       --model --rules --trials --tasks --limit --timeout-sec --max-budget-usd
+validate                  noop must fail, gold must pass; prompt warnings (--repeat n, --mark-flaky, --concurrency n)
+run --runner <name>       --model --rules --trials --concurrency --tasks --limit --timeout-sec --max-budget-usd
                           --arg (extra agent args) --compare <base.jsonl> --min-pass-rate (CI) --keep-sandboxes
                           --include-diffs (save each agent's change)
 run --variants <file>     several variants on the same tasks, in one run

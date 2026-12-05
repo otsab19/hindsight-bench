@@ -173,6 +173,11 @@ describe('the hindsight command', () => {
     expect(process.exitCode).toBe(2);
 
     process.exitCode = undefined;
+    await main(['validate', '--config', configPath, '--concurrency', '0']);
+    expect(errors.join('\n')).toMatch(/--concurrency must be a whole number/);
+    expect(process.exitCode).toBe(2);
+
+    process.exitCode = undefined;
     await main(['frobnicate']);
     expect(errors.join('\n')).toMatch(/Unknown command "frobnicate"/);
     expect(process.exitCode).toBe(2);

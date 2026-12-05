@@ -6,6 +6,7 @@ import type { TrialRecord } from './results/store.js';
 import { runBench } from './run.js';
 import { lintTask, type TaskWarning } from './tasks/lint.js';
 import type { Task } from './tasks/schema.js';
+import { mapPool } from './util/pool.js';
 
 export type TaskVerdict = 'ok' | 'broken' | 'flaky';
 
@@ -38,19 +39,22 @@ export async function validateTasks({
   config,
   tasks,
   repeat = 1,
+  concurrency = 1,
   onTask,
 }: {
   config: ResolvedConfig;
   tasks: Task[];
   repeat?: number;
+  /** How many tasks are validated at once. */
+  concurrency?: number;
   onTask?: (result: TaskValidation, position: { done: number; total: number }) => void;
 }): Promise<TaskValidation[]> {
   // Validation runs aren't benchmark results: they go to a scratch folder.
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hindsight-validate-'));
   const scratchConfig: ResolvedConfig = { ...config, resultsDir: scratch };
-  const results: TaskValidation[] = [];
+  let done = 0;
   try {
-    for (const [index, task] of tasks.entries()) {
+    return await mapPool(tasks, concurrency, async (task) => {
       const noop = await runBench({
         config: scratchConfig,
         tasks: [task],
@@ -91,11 +95,11 @@ export async function validateTasks({
         reason,
         warnings: safeLint(config, task),
       };
-      results.push(result);
-      onTask?.(result, { done: index + 1, total: tasks.length });
-    }
+      done += 1;
+      onTask?.(result, { done, total: tasks.length });
+      return result;
+    });
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
-  return results;
 }

@@ -53,6 +53,7 @@ run
   --rules <file>            Put this rules file (AGENTS.md…) in every sandbox
   --variants <file>         Several variants (JSON list) on the same tasks, in one run
   --trials <n>              Attempts per task (default 1); 3+ gives pass@k
+  --concurrency <n>         Tasks run at once (default 1); checks mustn't share ports or databases
   --timeout-sec <n>         Agent time limit per attempt (default 600)
   --max-budget-usd <n>      Per-attempt budget (claude-code)
   --arg <value>             Extra argument for the agent CLI (repeatable)
@@ -65,6 +66,7 @@ run
 
 validate
   --repeat <n>              Apply the real fix n times; a fix that passes only sometimes is flaky
+  --concurrency <n>         Tasks validated at once (default 1)
   --mark-flaky              Record flaky tasks in the tasks file (run skips them)
 
 task add <fix-commit>
@@ -223,19 +225,21 @@ async function cmdValidate(args: string[]) {
       tasks: { type: 'string' },
       limit: { type: 'string' },
       repeat: { type: 'string' },
+      concurrency: { type: 'string' },
       'mark-flaky': { type: 'boolean' },
     },
   });
-  const config = await loadConfig(values.config ? { configPath: values.config } : {});
-  const all = loadTasks(config.tasksPath);
   const ids = list(values.tasks);
   const limit = positiveInteger(values.limit, 'limit');
+  const repeat = positiveInteger(values.repeat, 'repeat') ?? 1;
+  const concurrency = positiveInteger(values.concurrency, 'concurrency') ?? 1;
+  const config = await loadConfig(values.config ? { configPath: values.config } : {});
+  const all = loadTasks(config.tasksPath);
   const tasks = selectTasks(all, {
     ...(ids ? { ids } : {}),
     ...(limit ? { limit } : {}),
     includeFlaky: true,
   });
-  const repeat = positiveInteger(values.repeat, 'repeat') ?? 1;
   console.log(
     `Validating ${tasks.length} task(s): with nothing changed each must ${red('FAIL')}, with the real fix ${green('PASS')}.\n`,
   );
@@ -243,6 +247,7 @@ async function cmdValidate(args: string[]) {
     config,
     tasks,
     repeat,
+    concurrency,
     onTask: (result, { done, total }) => {
       const verdict = { ok: green('OK    '), broken: red('BROKEN'), flaky: yellow('FLAKY ') }[
         result.verdict
@@ -287,6 +292,7 @@ async function cmdRun(args: string[]) {
       rules: { type: 'string' },
       variants: { type: 'string' },
       trials: { type: 'string' },
+      concurrency: { type: 'string' },
       tasks: { type: 'string' },
       limit: { type: 'string' },
       'timeout-sec': { type: 'string' },
@@ -310,6 +316,7 @@ async function cmdRun(args: string[]) {
   const ids = list(values.tasks);
   const limit = positiveInteger(values.limit, 'limit');
   const trials = positiveInteger(values.trials, 'trials') ?? 1;
+  const concurrency = positiveInteger(values.concurrency, 'concurrency') ?? 1;
   const timeoutSec = number(values['timeout-sec'], 'timeout-sec') ?? 600;
   const maxBudgetUsd = number(values['max-budget-usd'], 'max-budget-usd');
   const minPassRate = number(values['min-pass-rate'], 'min-pass-rate');
@@ -335,20 +342,24 @@ async function cmdRun(args: string[]) {
     includeFlaky: values['include-flaky'] ?? false,
   });
   if (tasks.length === 0) throw new UsageError('No tasks to run.');
+  const atOnce = concurrency > 1 ? `, ${Math.min(concurrency, tasks.length)} at a time` : '';
   console.log(
-    `Running ${tasks.length} task(s) × ${trials} trial(s) with ${variants.map((variant) => bold(variantName(variant))).join(', ')}.\n`,
+    `Running ${tasks.length} task(s) × ${trials} trial(s) with ${variants.map((variant) => bold(variantName(variant))).join(', ')}${atOnce}.\n`,
   );
   const output = await runBench({
     config,
     tasks,
     variants,
     trials,
+    concurrency,
     timeoutSec,
     ...(values['run-id'] ? { runId: values['run-id'] } : {}),
     keepSandboxes: values['keep-sandboxes'] ?? false,
     includeDiffs: values['include-diffs'] ?? false,
+    // One progress line: with tasks side by side it would flicker between them.
     onStart: ({ task, variant, trial, done, total }) =>
       tty &&
+      concurrency === 1 &&
       process.stdout.write(
         dim(
           `[${done + 1}/${total}] ${task.id}${trial > 1 ? ` #${trial}` : ''}${variants.length > 1 ? ` · ${variant}` : ''}…\r`,

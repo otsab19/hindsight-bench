@@ -26,3 +26,5 @@ First release: the in-repo prototype as a package.
 - Secrets are redacted from check output, check commands, transcripts and error messages before they're
   written: secret-named environment values and common key formats.
 - `run --include-diffs`: save each agent's change as a `.diff` beside its transcript.
+- `run --concurrency n` and `validate --concurrency n`: tasks side by side; a task's variants and trials
+  still run in order.

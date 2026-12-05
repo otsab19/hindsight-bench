@@ -47,6 +47,8 @@ export interface RunManifest {
   configPath: string;
   configHash: string;
   trials: number;
+  /** Tasks run at once, when more than one (timings are noisier then). */
+  concurrency?: number;
   taskIds: string[];
   variants: Array<{
     name: string;

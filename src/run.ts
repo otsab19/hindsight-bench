@@ -18,6 +18,7 @@ import { commitFiles, headCommit } from './sandbox/git.js';
 import { createSandbox, type Sandbox, SetupError } from './sandbox/index.js';
 import type { Task } from './tasks/schema.js';
 import { matchesAny } from './util/glob.js';
+import { mapPool } from './util/pool.js';
 import { redactSecrets } from './util/redact.js';
 import { VERSION } from './version.js';
 
@@ -37,6 +38,11 @@ export interface RunOptions {
   tasks: Task[];
   variants: Variant[];
   trials?: number;
+  /**
+   * How many tasks run at once (default 1), so at most this many agents. Checks that use a fixed
+   * port, a shared database or a shared cache can clash, and timings get noisier under load.
+   */
+  concurrency?: number;
   /** Per-task agent time limit (a task's own `timeoutSec` wins). */
   timeoutSec?: number;
   runId?: string;
@@ -120,6 +126,7 @@ function withCost(
 export async function runBench(options: RunOptions): Promise<RunOutput> {
   const { config, tasks, variants } = options;
   const trials = Math.max(1, options.trials ?? 1);
+  const concurrency = Math.max(1, Math.floor(options.concurrency ?? 1));
   const runId = options.runId ?? defaultRunId(variants);
   const jsonlPath = path.join(config.resultsDir, `${runId}.jsonl`);
   const manifestPath = path.join(config.resultsDir, `${runId}.manifest.json`);
@@ -152,6 +159,7 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
     configPath: config.configPath,
     configHash: hashFile(config.configPath) ?? '',
     trials,
+    ...(concurrency > 1 ? { concurrency } : {}),
     taskIds: tasks.map((task) => task.id),
     variants: variants.map((variant, index) => ({
       name: variantName(variant),
@@ -164,10 +172,12 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
   };
   writeManifest(manifestPath, manifest);
 
-  const records: TrialRecord[] = [];
   const total = tasks.length * variants.length * trials;
   let done = 0;
-  for (const task of tasks) {
+  // Tasks run side by side; one task's variants and trials run one after another, so they share
+  // conditions, and every task starts with the first variant (the baseline comes first in the JSONL).
+  const perTask = await mapPool(tasks, concurrency, async (task) => {
+    const taskRecords: TrialRecord[] = [];
     for (const [index, variant] of variants.entries()) {
       const runner = runners[index];
       if (!runner) continue;
@@ -270,12 +280,14 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
         }
         if (options.keepSandboxes && sandbox) record.summary += ` [sandbox: ${sandbox.dir}]`;
         appendRecord(jsonlPath, record);
-        records.push(record);
+        taskRecords.push(record);
         done += 1;
         options.onTrial?.(record, { done, total });
       }
     }
-  }
+    return taskRecords;
+  });
+  const records = perTask.flat();
 
   writeManifest(manifestPath, { ...manifest, finishedAt: new Date().toISOString() });
   return { runId, jsonlPath, manifestPath, records };
