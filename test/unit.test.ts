@@ -14,6 +14,7 @@ import {
   bootstrapCostRatio,
   bootstrapMeanDiff,
   mcnemarExact,
+  passAllK,
   passAtK,
   wilsonInterval,
 } from '../src/stats/index.js';
@@ -209,11 +210,17 @@ describe('statistics', () => {
     expect(bootstrapCostRatio(rare)).toBeNull();
   });
 
-  it('pass@k', () => {
+  it('pass@k and pass^k', () => {
     expect(passAtK(3, 0, 1)).toBe(0);
     expect(passAtK(3, 3, 1)).toBe(1);
     expect(passAtK(3, 1, 1)).toBeCloseTo(1 / 3);
     expect(passAtK(3, 1, 2)).toBeCloseTo(2 / 3);
+
+    expect(passAllK(3, 3, 3)).toBe(1);
+    expect(passAllK(3, 2, 3)).toBe(0);
+    expect(passAllK(3, 2, 2)).toBeCloseTo(1 / 3);
+    expect(passAllK(4, 3, 2)).toBeCloseTo(0.5);
+    expect(passAllK(3, 2, 1)).toBeCloseTo(2 / 3);
   });
 });
 
@@ -319,6 +326,17 @@ describe('summaries and comparisons', () => {
     expect(summary.costPerSolvedTaskUsd).toBe(2);
     expect(summary.passAtK?.k).toBe(2);
     expect(summary.passAtK?.value).toBeCloseTo(0.5);
+    expect(summary.passAllK?.k).toBe(2);
+    expect(summary.passAllK?.value).toBe(0);
+
+    const reliable = summarize([
+      record('a', true),
+      record('a', true, { trial: 2 }),
+      record('b', true),
+      record('b', false, { trial: 2 }),
+    ]);
+    expect(reliable.passAtK?.value).toBe(1);
+    expect(reliable.passAllK?.value).toBe(0.5);
   });
 
   it('names flips and says when a difference is significant', () => {
@@ -394,5 +412,50 @@ describe('HTML report', () => {
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(html).toContain('<title>Run &lt;b&gt;x&lt;/b&gt;</title>');
     expect(html).toContain('Median agent time');
+  });
+
+  it('never writes NaN SVG coordinates when every variant costs $0', () => {
+    const zero = {
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      costUsd: 0,
+    };
+    const html = htmlReport('Zero cost', [
+      record('task-1', true, { variant: 'v1', usage: zero }),
+      record('task-1', true, { variant: 'v2', usage: zero }),
+    ]);
+    expect(html).not.toContain('NaN');
+  });
+
+  it('renders category breakdown, variant table, failure filters, theme toggle, and escaped diffs', () => {
+    const html = htmlReport(
+      'Demo comparison',
+      [
+        record('t1', false, {
+          variant: 'base',
+          category: 'auth',
+          diffPath: 'r/t1.base.1.diff',
+          diff: { added: 2, removed: 1 },
+        }),
+        record('t2', true, { variant: 'base', category: 'dates' }),
+        record('t1', true, { variant: 'strict', category: 'auth' }),
+        record('t2', true, { variant: 'strict', category: 'dates' }),
+      ],
+      undefined,
+      {
+        diffs: {
+          'r/t1.base.1.diff': '@@ -1,2 +1,3 @@\n-old\n+new <script>x</script>',
+        },
+      },
+    );
+    expect(html).toContain('Pass rate by category');
+    expect(html).toContain('id="theme-toggle"');
+    expect(html).toContain('id="failure-filters"');
+    expect(html).toContain('data-jump="fail-t1-base-1"');
+    expect(html).toContain('Agent diff (+2 −1)');
+    expect(html).toContain('+new &lt;script&gt;x&lt;/script&gt;');
+    expect(html).not.toContain('<script>x</script>');
   });
 });

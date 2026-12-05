@@ -52,6 +52,18 @@ export function passAtK(n: number, c: number, k: number): number {
   return 1 - product;
 }
 
+/**
+ * pass^k: the chance all k attempts pass, from n attempts with c passes (unbiased estimator,
+ * C(c, k) / C(n, k)). Measures reliability rather than best-of-k luck.
+ */
+export function passAllK(n: number, c: number, k: number): number {
+  if (k <= 0) return 1;
+  if (c < k || n < k) return 0;
+  let product = 1;
+  for (let i = 0; i < k; i += 1) product *= (c - i) / (n - i);
+  return product;
+}
+
 /** A small seeded random generator (mulberry32): the same data always gives the same interval. */
 function seededRandom(seed: number): () => number {
   let state = seed >>> 0;

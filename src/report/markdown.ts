@@ -14,7 +14,14 @@ function headline(summary: RunSummary): string[] {
     `| Pass rate | **${pct(summary.passRate)}** (${summary.passed}/${summary.trials} trials; 95% CI ${pct(summary.interval.low)}–${pct(summary.interval.high)}) |`,
     `| Tasks solved | ${summary.tasksSolved}/${summary.tasks.length} |`,
   ];
-  if (summary.passAtK) lines.push(`| pass@${summary.passAtK.k} | ${pct(summary.passAtK.value)} |`);
+  if (summary.passAtK) {
+    const consistency = summary.passAllK
+      ? ` · pass^${summary.passAllK.k} ${pct(summary.passAllK.value)}`
+      : '';
+    lines.push(
+      `| pass@${summary.passAtK.k} / pass^${summary.passAtK.k} | ${pct(summary.passAtK.value)}${consistency} |`,
+    );
+  }
   lines.push(
     `| Cost${summary.costEstimated ? ' (estimated)' : ''} | ${usd(summary.costUsd)} total, ${usd(summary.costPerSolvedTaskUsd)} per solved trial |`,
     `| Median agent time | ${seconds(summary.medianDurationMs)} |`,

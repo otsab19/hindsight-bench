@@ -4,6 +4,7 @@ import {
   bootstrapMeanDiff,
   mcnemarExact,
   median,
+  passAllK,
   passAtK,
   wilsonInterval,
 } from '../stats/index.js';
@@ -28,8 +29,10 @@ export interface RunSummary {
   interval: { low: number; high: number };
   tasks: TaskOutcome[];
   tasksSolved: number;
-  /** pass@k over tasks, when every task had k or more trials. */
+  /** pass@k over tasks (at least one of k passes), when every task had k or more trials. */
   passAtK: { k: number; value: number } | null;
+  /** pass^k over tasks (all k pass), when every task had k or more trials. */
+  passAllK: { k: number; value: number } | null;
   byFailureMode: Record<string, number>;
   byCategory: Record<string, { trials: number; passed: number }>;
   costUsd: number | null;
@@ -112,6 +115,15 @@ export function summarize(records: TrialRecord[]): RunSummary {
             k: minTrials,
             value:
               tasks.reduce((sum, task) => sum + passAtK(task.trials, task.passes, minTrials), 0) /
+              tasks.length,
+          }
+        : null,
+    passAllK:
+      minTrials > 1
+        ? {
+            k: minTrials,
+            value:
+              tasks.reduce((sum, task) => sum + passAllK(task.trials, task.passes, minTrials), 0) /
               tasks.length,
           }
         : null,

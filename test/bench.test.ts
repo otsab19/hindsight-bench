@@ -226,6 +226,23 @@ describe('sandbox', () => {
     ).toBe('');
   });
 
+  it('creates parent folders when rulesFile is nested (e.g. .github/copilot-instructions.md)', async () => {
+    const { config, task, repo } = setup({
+      sandbox: { rulesFile: '.github/copilot-instructions.md' },
+    });
+    const rules = path.join(repo.dir, '..', `${path.basename(repo.dir)}-nested-rules.md`);
+    fs.writeFileSync(rules, 'Keep slugs lowercase.\n');
+    cleanups.push(() => fs.rmSync(rules, { force: true }));
+    const sandbox = await createSandbox({ config, task, rulesPath: rules });
+    cleanups.push(sandbox.remove);
+    expect(fs.readFileSync(path.join(sandbox.dir, '.github/copilot-instructions.md'), 'utf8')).toBe(
+      'Keep slugs lowercase.\n',
+    );
+    expect(
+      spawnSync('git', ['status', '--porcelain'], { cwd: sandbox.dir, encoding: 'utf8' }).stdout,
+    ).toBe('');
+  });
+
   it('clones dependencies and copied files in, without counting them as changes', async () => {
     const { config, task, repo } = setup({
       sandbox: { deps: { strategy: 'clone', paths: ['node_modules'] }, copy: ['.env.test'] },

@@ -92,7 +92,11 @@ export async function createSandbox({
 
   try {
     exportCommit(config.repoDir, task.preFix, dir);
-    if (rulesPath) fs.copyFileSync(rulesPath, path.join(dir, config.sandbox.rulesFile));
+    if (rulesPath) {
+      const rulesTarget = path.join(dir, config.sandbox.rulesFile);
+      fs.mkdirSync(path.dirname(rulesTarget), { recursive: true });
+      fs.copyFileSync(rulesPath, rulesTarget);
+    }
     initBaseline(dir, `baseline (${task.id})`);
 
     const prepared: string[] = [];

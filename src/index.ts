@@ -11,7 +11,7 @@ export {
 } from './config/schema.js';
 export { type CheckResult, type Grade, gradeSandbox } from './grade/index.js';
 export { buildPrompt, DEFAULT_PROMPT_TEMPLATE } from './prompt.js';
-export { htmlReport } from './report/html.js';
+export { type HtmlReportOptions, htmlReport } from './report/html.js';
 export { compareSection, runReport } from './report/markdown.js';
 export {
   type Comparison,
@@ -20,7 +20,7 @@ export {
   splitByVariant,
   summarize,
 } from './report/summary.js';
-export { type RunManifest, readRecords, type TrialRecord } from './results/store.js';
+export { ResultsError, type RunManifest, readRecords, type TrialRecord } from './results/store.js';
 export { type RunOptions, type RunOutput, runBench, type Variant, variantName } from './run.js';
 export { BUILT_IN_RUNNERS, getRunner } from './runners/index.js';
 export type { Runner, RunnerContext, RunnerResult, Usage } from './runners/types.js';
@@ -32,6 +32,7 @@ export {
   bootstrapInterval,
   bootstrapMeanDiff,
   mcnemarExact,
+  passAllK,
   passAtK,
   wilsonInterval,
 } from './stats/index.js';

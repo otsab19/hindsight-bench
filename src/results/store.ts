@@ -68,12 +68,19 @@ export interface RunManifest {
   }>;
 }
 
+export class ResultsError extends Error {
+  override name = 'ResultsError';
+}
+
 export function appendRecord(jsonlPath: string, record: TrialRecord): void {
   fs.mkdirSync(path.dirname(jsonlPath), { recursive: true });
   fs.appendFileSync(jsonlPath, `${JSON.stringify(record)}\n`);
 }
 
 export function readRecords(jsonlPath: string): TrialRecord[] {
+  if (!fs.existsSync(jsonlPath)) {
+    throw new ResultsError(`Results file not found: ${jsonlPath}`);
+  }
   return fs
     .readFileSync(jsonlPath, 'utf8')
     .split('\n')
@@ -82,7 +89,7 @@ export function readRecords(jsonlPath: string): TrialRecord[] {
       try {
         return JSON.parse(line) as TrialRecord;
       } catch {
-        throw new Error(`${jsonlPath}: line ${index + 1} is not JSON.`);
+        throw new ResultsError(`${jsonlPath}: line ${index + 1} is not JSON.`);
       }
     });
 }

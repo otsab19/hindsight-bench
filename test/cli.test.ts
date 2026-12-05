@@ -181,6 +181,18 @@ describe('the hindsight command', () => {
     await main(['frobnicate']);
     expect(errors.join('\n')).toMatch(/Unknown command "frobnicate"/);
     expect(process.exitCode).toBe(2);
+
+    process.exitCode = undefined;
+    errors = [];
+    await main(['report', '/no/such/run.jsonl']);
+    expect(errors.join('\n')).toMatch(/not found/i);
+    expect(process.exitCode).toBe(2);
+
+    process.exitCode = undefined;
+    errors = [];
+    await main(['compare', '/no/such/a.jsonl', '/no/such/b.jsonl']);
+    expect(errors.join('\n')).toMatch(/not found/i);
+    expect(process.exitCode).toBe(2);
   });
 
   it('prints help and the version', async () => {

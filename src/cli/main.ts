@@ -3,10 +3,10 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { ConfigError, loadConfig } from '../config/load.js';
 import { initProject } from '../init.js';
-import { htmlReport } from '../report/html.js';
+import { type HtmlReportOptions, htmlReport } from '../report/html.js';
 import { compareSection, pct, runReport, seconds, usd } from '../report/markdown.js';
 import { compare, splitByVariant, summarize } from '../report/summary.js';
-import { readRecords, type TrialRecord } from '../results/store.js';
+import { ResultsError, readRecords, type TrialRecord } from '../results/store.js';
 import { runBench, type Variant, variantName } from '../run.js';
 import { removeLiveContainers } from '../sandbox/container.js';
 import { createSandbox, removeLiveSandboxes, SetupError } from '../sandbox/index.js';
@@ -115,6 +115,21 @@ const positiveInteger = (value: string | undefined, name: string) => {
 
 class UsageError extends Error {
   override name = 'UsageError';
+}
+
+const DIFF_INLINE_LIMIT = 60_000;
+
+/** Read redacted `.diff` files next to a run's JSONL (only present when `--include-diffs` was used). */
+function diffResolver(resultsDir: string): HtmlReportOptions['diffs'] {
+  const root = path.resolve(resultsDir);
+  return (diffPath: string) => {
+    const resolved = path.resolve(root, diffPath);
+    if (!resolved.startsWith(`${root}${path.sep}`) || !fs.existsSync(resolved)) return null;
+    const text = fs.readFileSync(resolved, 'utf8');
+    return text.length > DIFF_INLINE_LIMIT
+      ? `${text.slice(0, DIFF_INLINE_LIMIT)}\n… (truncated)`
+      : text;
+  };
 }
 
 function line(record: TrialRecord, position: { done: number; total: number }): string {
@@ -412,7 +427,12 @@ async function cmdRun(args: string[]) {
   const reportPath = output.jsonlPath.replace(/\.jsonl$/, '.md');
   const htmlPath = output.jsonlPath.replace(/\.jsonl$/, '.html');
   fs.writeFileSync(reportPath, runReport(`Run ${output.runId}`, output.records, comparison));
-  fs.writeFileSync(htmlPath, htmlReport(`Run ${output.runId}`, output.records, comparison));
+  fs.writeFileSync(
+    htmlPath,
+    htmlReport(`Run ${output.runId}`, output.records, comparison, {
+      diffs: diffResolver(path.dirname(output.jsonlPath)),
+    }),
+  );
   console.log('');
   const byVariant = splitByVariant(output.records);
   const [baseline] = byVariant.values();
@@ -482,7 +502,7 @@ async function cmdReport(args: string[]) {
   const title = `Run ${path.basename(runPath, '.jsonl')}`;
   const html = values.html || values.out?.endsWith('.html');
   const text = html
-    ? htmlReport(title, records, comparison)
+    ? htmlReport(title, records, comparison, { diffs: diffResolver(path.dirname(runPath)) })
     : runReport(title, records, comparison);
   if (values.out) {
     fs.writeFileSync(values.out, text);
@@ -560,9 +580,14 @@ export async function main(argv: string[]): Promise<void> {
   try {
     await handler(args);
   } catch (error) {
-    const known = [UsageError, ConfigError, TasksError, SetupError, VariantsError].some(
-      (type) => error instanceof type,
-    );
+    const known = [
+      UsageError,
+      ConfigError,
+      TasksError,
+      SetupError,
+      VariantsError,
+      ResultsError,
+    ].some((type) => error instanceof type);
     const code = (error as { code?: string }).code;
     if (
       known ||

@@ -133,21 +133,30 @@ export async function runBench(options: RunOptions): Promise<RunOutput> {
   const manifestPath = path.join(config.resultsDir, `${runId}.manifest.json`);
   const transcriptsDir = path.join(config.resultsDir, runId);
   if (fs.existsSync(jsonlPath))
-    throw new Error(`${jsonlPath} already exists: pick another --run-id.`);
+    throw new SetupError(`${jsonlPath} already exists: pick another --run-id.`);
 
   const names = variants.map(variantName);
   const repeated = names.find((name, index) => names.indexOf(name) !== index);
-  if (repeated) throw new Error(`Two variants are both called "${repeated}": give them names.`);
-  const runners = variants.map((variant) => getRunner(variant.runner, config));
+  if (repeated)
+    throw new SetupError(`Two variants are both called "${repeated}": give them names.`);
+  const runners = variants.map((variant) => {
+    try {
+      return getRunner(variant.runner, config);
+    } catch (error) {
+      throw new SetupError((error as Error).message);
+    }
+  });
   const detected = await Promise.all(runners.map((runner) => runner.detect()));
   detected.forEach((found, index) => {
     if (!found.available) {
-      throw new Error(`The "${runners[index]?.name}" agent isn't installed (or isn't on PATH).`);
+      throw new SetupError(
+        `The "${runners[index]?.name}" agent isn't installed (or isn't on PATH).`,
+      );
     }
   });
   for (const variant of variants) {
     if (variant.rules && !fs.existsSync(variant.rules))
-      throw new Error(`Rules file not found: ${variant.rules}`);
+      throw new SetupError(`Rules file not found: ${variant.rules}`);
   }
   // Before any agent starts: no Docker, or no image, would fail every attempt.
   const { container } = config.sandbox;
