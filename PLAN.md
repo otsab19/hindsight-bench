@@ -2,7 +2,7 @@
 
 > **Benchmark coding agents on your own repository's history.** Every bug you already fixed becomes a task: the agent gets the code from just before the fix, and is graded by the tests that shipped with the fix.
 
-Status (2026-12-04): built and tested, not published. Everything in milestones 0.1–0.4 is done, and from 0.5 the HTML report and the demo repo (validated in CI). What's left is listed under [section 14](#14-milestones). It extracts and generalises a working in-repo prototype: 7 files, ~1,150 lines, 15 tasks from a private multi-brand Next.js app.
+Status (2026-12-05): built and tested, not published. Milestones 0.1–0.4 are done, and so is 0.6 (checks in Docker). From 0.5, the HTML report, the GitHub Action and the demo repo are done. What's left is listed under [section 14](#14-milestones). It extracts and generalises a working in-repo prototype: 7 files, ~1,150 lines, 15 tasks from a private multi-brand Next.js app.
 
 ---
 
@@ -167,7 +167,7 @@ Task schema (JSON, versioned, `$schema` provided for editor help):
 | Agent edits the hidden tests          | Overlay after the run (as the prototype does), **and** record whether the agent touched those paths (`tampered_tests` is reported, never silently fixed).                                                 |
 | Agent edits test config to skip tests | Optional `protect` globs (`jest.config.*`, `package.json#scripts.test`) restored from `preFix` before grading; any change is reported.                                                                    |
 | Dependencies                          | `clone`: reflink copy (`cp -c` on macOS APFS, `cp --reflink=auto` on Linux), falling back to a plain copy. `install`: `npm ci` / `pnpm i --frozen-lockfile` at `preFix`, cached by lockfile hash. `none`. |
-| Network and machine safety            | v1: a documented warning (agents run with full permissions). v1.x: optional **Docker sandbox** (`sandbox.mode: docker`): mounted workspace, network policy, CPU and memory limits.                        |
+| Network and machine safety            | v1: a documented warning (agents run with full permissions). Done: `sandbox.container` runs checks and the install in Docker (mounted workspace, network off by default, CPU and memory limits, no host environment); the agent goes in a container through its runner command.                        |
 | Flaky tests                           | `validate` runs gold 3×; tasks that pass only sometimes are marked `flaky` and left out unless `--include-flaky`.                                                                                         |
 | Reproducibility                       | Each run records the git SHAs, the config hash, the rules file hash, runner and model versions, Node and OS, and the tool's version.                                                                      |
 
@@ -203,7 +203,7 @@ export interface Runner {
 
 - **v1 adapters:** `claude-code` (ported), `codex` (ported), `aider`, `gemini-cli`, and a generic `command` (`"my-agent --prompt-file {promptFile}"`, with a usage parser for JSON lines).
 - **Cost:** taken from the CLI's own cost when it reports one, else estimated from a price table (`--prices prices.json`), and marked _estimated_ in reports.
-- **Concurrency:** each sandbox is independent. `--concurrency N` with a per-runner limit, so rate limits aren't hit.
+- **Concurrency:** each sandbox is independent. `--concurrency N` caps tasks, and so agents, running at once; a task's variants and trials run in order. A per-runner limit wasn't needed: N is the cap on every provider.
 
 ## 10. Results, statistics and reports
 
@@ -267,7 +267,7 @@ hindsight-bench/
 │   ├── cli/                 # commands: init, task, validate, run, compare, report, sandbox
 │   ├── config/              # defineConfig, zod schemas, presets/
 │   ├── tasks/               # schema, loader, authoring (add/suggest), spoiler check
-│   ├── sandbox/             # git export, deps strategies (clone/install/none), docker (v1.x)
+│   ├── sandbox/             # git export, deps strategies (clone/install/none), Docker checks
 │   ├── runners/             # claude-code, codex, aider, gemini-cli, command, gold, noop
 │   ├── grade/               # pipeline, hidden-test overlay, tamper detection, matrix
 │   ├── results/             # JSONL store, environment manifest
@@ -295,13 +295,12 @@ The **demo repo** makes this a showcase. It's a small but real TypeScript projec
 | **0.6: Isolation** | Docker sandbox mode, network policy, resource limits                                                                                                   | Docker runs the demo suite with the network off                                           |
 | **1.0**            | Stable config and task schema, aider and gemini-cli adapters, docs complete, semantic versioning                                                       | Two outside repos use it without code changes                                             |
 
-**Where it stands (2026-12-04).** Done: 0.1–0.4 in full; from 0.5 the HTML report; the demo repo from section 13 (`examples/demo/create.mjs`, validated in CI). Still open:
+**Where it stands (2026-12-05).** Done: 0.1–0.4 in full. From 0.5, the HTML report and the GitHub Action (`action/`, tested against a fake `gh`). 0.6 is done: `sandbox.container`, with CI validating the demo in `node:22-alpine` with the network off. The demo repo from section 13 (`examples/demo/create.mjs`, validated in CI) is done too, as are the smaller items from sections 9–11: `--concurrency`, `--include-diffs`, secret redaction, a bootstrap interval for the cost change, and `task add --draft-prompt`. Still open:
 
 - 0.1's "done when": run the origin repo's 15 tasks through the package and match the prototype (section 15; needs the private repo).
-- 0.5: docs site, GitHub Action, README demo GIF.
-- 0.6: Docker sandbox, network policy, resource limits.
-- 1.0: aider and gemini-cli adapters (the `command` runner covers them meanwhile), schema freeze.
-- Smaller items from sections 9–11: `--concurrency`, `--include-diffs` and secret redaction in check output, a bootstrap interval for the cost change, `task add --draft-prompt`.
+- 0.5: docs site with a live sample report, README demo GIF, and the Action commenting on a real PR. All three need the repository on GitHub, and the Action's `uses:` line in the README needs the owner's name.
+- 1.0: aider and gemini-cli adapters (the `command` runner covers them meanwhile; adapters need recorded output from the real CLIs, which aren't installed here), then a schema freeze.
+- Publishing: npm, a tagged release, and the portfolio checklist in section 16 (the case study needs real runs on a real repository).
 
 ## 15. Moving the origin project onto the package
 
