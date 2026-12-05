@@ -31,6 +31,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - name: Lint the GitHub Action's script
+        if: runner.os == 'Linux'
+        run: shellcheck action/run.sh
       - run: npm test
         env:
           HINDSIGHT_TEST_PYTHON: python
@@ -41,6 +44,6 @@ jobs:
         run: |
           node examples/demo/create.mjs "$RUNNER_TEMP/demo"
           cd "$RUNNER_TEMP/demo"
-          node "$GITHUB_WORKSPACE/dist/cli.js" validate --repeat 2
+          node "$GITHUB_WORKSPACE/dist/cli.js" validate --repeat 2 --concurrency 3
           node "$GITHUB_WORKSPACE/dist/cli.js" run --runner gold --min-pass-rate 1
           test -s bench/results/*.html

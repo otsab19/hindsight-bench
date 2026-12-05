@@ -29,3 +29,6 @@ First release: the in-repo prototype as a package.
 - `run --include-diffs`: save each agent's change as a `.diff` beside its transcript.
 - `run --concurrency n` and `validate --concurrency n`: tasks side by side; a task's variants and trials
   still run in order.
+- A GitHub Action (`action/`): runs the tasks with the base branch's rules file and the pull request's,
+  comments the comparison on the PR, and fails on a significant regression.
+- `run --results-dir <dir>`: write results somewhere other than the config's results folder.

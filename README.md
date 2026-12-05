@@ -160,6 +160,44 @@ The first variant is the baseline. Rules paths are relative to the variants file
 
 **Reading a comparison.** _Significant_ is an exact McNemar test on the tasks that flipped (solved in one variant, not the other). The intervals on the pass-rate change and on the cost per solved task (a ratio, next ÷ base) are paired bootstraps over tasks; the cost interval is left out when too few tasks were solved to resample. They answer slightly different questions and can disagree near the line; with few tasks, add tasks rather than trials.
 
+## In CI: test a rules change on every pull request
+
+The GitHub Action runs your tasks twice in one run, once with the base branch's `AGENTS.md` and once with the pull request's. It writes the comparison to the job summary and to one PR comment, updated on each push. The job fails when the new rules are significantly worse. The results, transcripts and HTML report are uploaded as an artifact.
+
+```yaml
+name: Rules check
+on:
+  pull_request:
+    paths: [AGENTS.md]
+permissions:
+  contents: read
+  pull-requests: write # the comment
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci # whatever your checks need
+      - run: npm install -g @anthropic-ai/claude-code
+      - uses: <owner>/hindsight-bench/action@v0
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        with:
+          runner: claude-code
+          model: sonnet
+          limit: 10 # a subset keeps it quick and cheap
+          trials: 2
+          concurrency: 2
+```
+
+Inputs: `runner` (required), `model`, `rules` (default `AGENTS.md`, the same file as the config's `sandbox.rulesFile`), `tasks`, `limit`, `trials`, `concurrency`, `config`, `base-ref`, `comment`, `fail-on-regression`, and `cli` (default: `npx hindsight-bench` at the action's version; `npx hindsight` uses your devDependency). Outputs: `skipped`, `regression`, `report`, `html`, `results-dir`.
+
+Use `pull_request`, never `pull_request_target`: the agent runs the pull request's code with full permissions and your API key. Pull requests from forks get no secrets, and a read-only token, so they still get the job summary but no comment.
+
+Without the Action, `run --min-pass-rate 0.6` and `compare --fail-on-regression` give CI the same exit codes.
+
 ## Runners
 
 | Runner        | Agent                                    | Usage recorded                                     |
@@ -181,7 +219,7 @@ task add <fix-commit>     a task from a fix commit (--tests, --id, --title, --ca
 validate                  noop must fail, gold must pass; prompt warnings (--repeat n, --mark-flaky, --concurrency n)
 run --runner <name>       --model --rules --trials --concurrency --tasks --limit --timeout-sec --max-budget-usd
                           --arg (extra agent args) --compare <base.jsonl> --min-pass-rate (CI) --keep-sandboxes
-                          --include-diffs (save each agent's change)
+                          --include-diffs (save each agent's change) --results-dir <dir>
 run --variants <file>     several variants on the same tasks, in one run
 compare <base> <next>     flips, deltas, significance (--fail-on-regression); or one variants run
 report <run.jsonl>        Markdown report, or --html (--compare, --out)

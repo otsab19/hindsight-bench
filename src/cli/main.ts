@@ -58,6 +58,7 @@ run
   --max-budget-usd <n>      Per-attempt budget (claude-code)
   --arg <value>             Extra argument for the agent CLI (repeatable)
   --run-id <id>             Result file name (default: time + variant)
+  --results-dir <dir>       Where results go (default: the config's results folder)
   --compare <base.jsonl>    Add a comparison with an earlier run to the report
   --min-pass-rate <0..1>    Exit 1 when the pass rate is lower (for CI)
   --keep-sandboxes          Keep each sandbox, to look at what the agent did
@@ -299,6 +300,7 @@ async function cmdRun(args: string[]) {
       'max-budget-usd': { type: 'string' },
       arg: { type: 'string', multiple: true },
       'run-id': { type: 'string' },
+      'results-dir': { type: 'string' },
       compare: { type: 'string' },
       'min-pass-rate': { type: 'string' },
       'keep-sandboxes': { type: 'boolean' },
@@ -335,7 +337,9 @@ async function cmdRun(args: string[]) {
     throw new UsageError(
       '--compare takes a one-variant run; a variants run compares with its first.',
     );
-  const config = await loadConfig(values.config ? { configPath: values.config } : {});
+  const loaded = await loadConfig(values.config ? { configPath: values.config } : {});
+  const resultsDir = values['results-dir'];
+  const config = resultsDir ? { ...loaded, resultsDir: path.resolve(resultsDir) } : loaded;
   const tasks = selectTasks(loadTasks(config.tasksPath), {
     ...(ids ? { ids } : {}),
     ...(limit ? { limit } : {}),

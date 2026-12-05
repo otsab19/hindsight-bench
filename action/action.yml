@@ -1,0 +1,91 @@
+name: hindsight-bench
+description: Test a rules-file change (AGENTS.md, CLAUDE.md) on your repository's past fixes, and comment the comparison on the pull request.
+branding:
+  icon: activity
+  color: blue
+
+inputs:
+  runner:
+    description: The agent, as hindsight's --runner takes it (claude-code, codex, or a runner from your config). Install it, and give it its API key, before this step.
+    required: true
+  model:
+    description: Passed to the agent CLI.
+    default: ""
+  rules:
+    description: The rules file the pull request changes. The config's sandbox.rulesFile must name the same file.
+    default: AGENTS.md
+  tasks:
+    description: Only these task ids, comma-separated.
+    default: ""
+  limit:
+    description: Only the first n tasks.
+    default: ""
+  trials:
+    description: Attempts per task and variant.
+    default: "1"
+  concurrency:
+    description: Tasks run at once.
+    default: "1"
+  config:
+    description: The config file, when it isn't hindsight.config.* at the repository root.
+    default: ""
+  base-ref:
+    description: The commit whose rules file is the baseline. Default, the pull request's base.
+    default: ${{ github.event.pull_request.base.sha }}
+  comment:
+    description: Post the report as a pull request comment, updated on each push.
+    default: "true"
+  fail-on-regression:
+    description: Fail when the pull request's rules are significantly worse.
+    default: "true"
+  cli:
+    description: The command that runs hindsight. Default, npx hindsight-bench at this action's version; "npx hindsight" uses your devDependency.
+    default: ""
+  github-token:
+    description: Token for the pull request comment.
+    default: ${{ github.token }}
+
+outputs:
+  skipped:
+    description: "true when the rules file didn't change, so nothing ran."
+    value: ${{ steps.bench.outputs.skipped }}
+  regression:
+    description: "true when the pull request's rules are significantly worse."
+    value: ${{ steps.bench.outputs.regression }}
+  report:
+    description: Path of the Markdown report.
+    value: ${{ steps.bench.outputs.report }}
+  html:
+    description: Path of the HTML report.
+    value: ${{ steps.bench.outputs.html }}
+  results-dir:
+    description: The folder with the results, transcripts and reports.
+    value: ${{ steps.bench.outputs.results-dir }}
+
+runs:
+  using: composite
+  steps:
+    - id: bench
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/run.sh"
+      env:
+        HB_RUNNER: ${{ inputs.runner }}
+        HB_MODEL: ${{ inputs.model }}
+        HB_RULES: ${{ inputs.rules }}
+        HB_TASKS: ${{ inputs.tasks }}
+        HB_LIMIT: ${{ inputs.limit }}
+        HB_TRIALS: ${{ inputs.trials }}
+        HB_CONCURRENCY: ${{ inputs.concurrency }}
+        HB_CONFIG: ${{ inputs.config }}
+        HB_BASE_REF: ${{ inputs.base-ref }}
+        HB_COMMENT: ${{ inputs.comment }}
+        HB_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+        HB_CLI: ${{ inputs.cli }}
+        HB_PR_NUMBER: ${{ github.event.pull_request.number }}
+        GH_TOKEN: ${{ inputs.github-token }}
+    - if: always() && steps.bench.outputs.results-dir != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: hindsight-bench-results
+        path: ${{ steps.bench.outputs.results-dir }}
+        if-no-files-found: ignore
